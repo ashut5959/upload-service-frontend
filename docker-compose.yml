@@ -1,0 +1,29 @@
+version: '3.8'
+
+services:
+  upload-client:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: upload-client
+    ports:
+      - "3000:80"
+    environment:
+      - NODE_ENV=production
+    restart: unless-stopped
+    networks:
+      - upload-network
+  # Optional: If you have a backend service
+  # upload-backend:
+  #   image: your-backend-image
+  #   container_name: upload-backend
+  #   ports:
+  #     - "3001:3001"
+  #   environment:
+  #     - NODE_ENV=production
+  #   networks:
+  #     - upload-network
+
+networks:
+  upload-network:
+    driver: bridge

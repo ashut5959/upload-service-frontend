@@ -12,11 +12,14 @@ export function useNetworkQuality(): NetworkQuality {
     const [quality, setQuality] = useState<NetworkQuality>({});
 
     useEffect(() => {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const conn =
-            (navigator as any).connection ||
-            (navigator as any).mozConnection ||
-            (navigator as any).webkitConnection;
+        type EffectiveConnectionType = "slow-2g" | "2g" | "3g" | "4g";
+        type NavigatorWithConnection = Navigator & {
+            connection?: { effectiveType: EffectiveConnectionType; downlink: number; rtt: number; saveData: boolean; addEventListener: (event: string, handler: () => void) => void; removeEventListener: (event: string, handler: () => void) => void };
+            mozConnection?: { effectiveType: EffectiveConnectionType; downlink: number; rtt: number; saveData: boolean; addEventListener: (event: string, handler: () => void) => void; removeEventListener: (event: string, handler: () => void) => void };
+            webkitConnection?: { effectiveType: EffectiveConnectionType; downlink: number; rtt: number; saveData: boolean; addEventListener: (event: string, handler: () => void) => void; removeEventListener: (event: string, handler: () => void) => void };
+        };
+        const nav = navigator as NavigatorWithConnection;
+        const conn = nav.connection || nav.mozConnection || nav.webkitConnection;
 
         if (!conn) return;
 

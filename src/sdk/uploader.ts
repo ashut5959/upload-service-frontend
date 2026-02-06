@@ -389,14 +389,8 @@ export class Uploader {
         }
 
         // await workers
-        try {
-            await Promise.all(workers);
-        } catch (err) {
-            // if aborted or failed, propagate
-            throw err;
-        } finally {
-            this.controllers.delete(state.uploadId);
-        }
+        await Promise.all(workers);
+        this.controllers.delete(state.uploadId);
         if (this.canceledUploads.has(state.uploadId)) return;
         if (this.pausedUploads.has(state.uploadId)) return;
         // ❌ DO NOT COMPLETE IF CANCELED
