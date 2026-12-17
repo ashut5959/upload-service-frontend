@@ -55,6 +55,17 @@ export async function getUploadStatus(uploadId: string, token: string, signal?: 
     return (await res.json()) as UploadStatus;
 }
 
+// Deletes a finished upload (stored file + video stream) on the server.
+// A 404 means it is already gone, which is what the caller wanted.
+export async function deleteUpload(uploadId: string, token: string): Promise<void> {
+    const res = await fetch(`${API_BASE}/uploads/${uploadId}`, {
+        method: "DELETE",
+        headers: { [UPLOAD_TOKEN_HEADER]: token },
+        credentials: "include",
+    });
+    if (!res.ok && res.status !== 404) throw new HttpError(res.status, `HTTP ${res.status}: ${await res.text()}`);
+}
+
 export const hlsMasterUrl = (uploadId: string) => `${API_BASE}/uploads/${uploadId}/hls/master.m3u8`;
 
 // Nothing more will change on the server for this upload.

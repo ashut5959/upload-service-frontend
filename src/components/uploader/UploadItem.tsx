@@ -216,7 +216,12 @@ export function UploadItem({
                         <ActionButton label="Resume" icon={Play} onClick={onResume} />
                     )}
                     {item.status === "failed" && !item.needsFile && <ActionButton label="Retry" icon={RotateCcw} onClick={onStart} />}
-                    <ActionButton label="Remove" icon={Trash2} variant="destructive" onClick={onCancel} />
+                    <ActionButton
+                        label={item.status === "completed" && item.uploadToken ? "Delete" : "Remove"}
+                        icon={Trash2}
+                        variant="destructive"
+                        onClick={onCancel}
+                    />
                 </div>
             </div>
 

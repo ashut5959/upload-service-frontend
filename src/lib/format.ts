@@ -16,3 +16,31 @@ export function formatDuration(totalSec: number) {
     if (h < 48) return `${h}h ${min % 60}m`;
     return `${Math.floor(h / 24)}d`;
 }
+
+// Video length / playback position, YouTube style: 0:45, 4:32, 1:02:03.
+export function formatClock(totalSec: number) {
+    const sec = Math.max(0, Math.floor(totalSec));
+    const h = Math.floor(sec / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    const s = String(sec % 60).padStart(2, "0");
+    return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${s}` : `${m}:${s}`;
+}
+
+const timeAgoFormat = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+const TIME_AGO_STEPS: Array<[Intl.RelativeTimeFormatUnit, number]> = [
+    ["year", 365 * 24 * 3600],
+    ["month", 30 * 24 * 3600],
+    ["week", 7 * 24 * 3600],
+    ["day", 24 * 3600],
+    ["hour", 3600],
+    ["minute", 60],
+];
+
+// "3 days ago", "last week", "just now".
+export function formatTimeAgo(date: string | Date) {
+    const diffSec = (new Date(date).getTime() - Date.now()) / 1000;
+    for (const [unit, size] of TIME_AGO_STEPS) {
+        if (Math.abs(diffSec) >= size) return timeAgoFormat.format(Math.round(diffSec / size), unit);
+    }
+    return "just now";
+}

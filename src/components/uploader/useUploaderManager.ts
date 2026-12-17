@@ -6,6 +6,7 @@ import { useNetworkStatus } from "@/hooks/useNetworkStatus";
 import { useNetworkQuality } from "@/hooks/useNetworkQuality";
 import { saveQueue, loadQueue } from "./uploadStore";
 import {
+    deleteUpload,
     getUploadStatus,
     HttpError,
     isSettled,
@@ -392,7 +393,22 @@ export function useUploaderManager() {
         delete toastIds.current[item.id];
 
         setItems((prev) => prev.filter((i) => i.id !== item.id));
-        toast.warning("Upload cancelled", { description: item.fileName });
+        if (item.status === "completed") toast.message("Removed from list", { description: item.fileName });
+        else toast.warning("Upload cancelled", { description: item.fileName });
+    };
+
+    // Finished upload: delete it on the server too (file, HLS stream, poster).
+    const deleteFromServer = async (item: UploadUIItem) => {
+        if (!item.uploadId || !item.uploadToken) return cancel(item);
+        try {
+            await deleteUpload(item.uploadId, item.uploadToken);
+        } catch (err) {
+            toast.error(`Could not delete ${item.fileName}`, { description: errorMessage(err) });
+            return;
+        }
+        removedIds.current.add(item.id);
+        setItems((prev) => prev.filter((i) => i.id !== item.id));
+        toast.success("Deleted", { description: item.fileName });
     };
 
     const retryAllFailed = () => {
@@ -425,5 +441,5 @@ export function useUploaderManager() {
         },
     });
 
-    return { items, setItems, addFiles, attachFile, startUpload, pause, resume, cancel, retryAllFailed, pauseAll, resumeAll };
+    return { items, setItems, addFiles, attachFile, startUpload, pause, resume, cancel, deleteFromServer, retryAllFailed, pauseAll, resumeAll };
 }

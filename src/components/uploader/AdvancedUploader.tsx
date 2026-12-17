@@ -1,16 +1,31 @@
 import { useMemo, useState } from "react";
-import { ListChecks, Pause, Play, RotateCcw, Trash2, UploadCloud } from "lucide-react";
+import { ListChecks, Loader2, Pause, Play, RotateCcw, Trash2, UploadCloud } from "lucide-react";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../ui/dialog";
 import { Button } from "../ui/button";
 import { Progress } from "../ui/progress";
 import { UploadDropzone } from "./UploadDropzone";
 import { UploadItem } from "./UploadItem";
-import { useUploaderManager } from "./useUploaderManager";
+import { useUploaderManager, type UploadUIItem } from "./useUploaderManager";
 import { formatBytes } from "@/lib/format";
 import { VideoPlayerDialog, type PlayableVideo } from "../player/VideoPlayerDialog";
 
 export default function AdvancedUploader() {
-    const { items, setItems, addFiles, attachFile, startUpload, pause, resume, cancel, retryAllFailed, pauseAll, resumeAll } =
-        useUploaderManager();
+    const {
+        items,
+        setItems,
+        addFiles,
+        attachFile,
+        startUpload,
+        pause,
+        resume,
+        cancel,
+        deleteFromServer,
+        retryAllFailed,
+        pauseAll,
+        resumeAll,
+    } = useUploaderManager();
+    const [confirmDelete, setConfirmDelete] = useState<UploadUIItem | null>(null);
+    const [deleting, setDeleting] = useState(false);
     const [playing, setPlaying] = useState<PlayableVideo | null>(null);
 
     const stats = useMemo(() => {
@@ -101,7 +116,12 @@ export default function AdvancedUploader() {
                             onStart={() => startUpload(item)}
                             onPause={() => pause(item)}
                             onResume={() => resume(item)}
-                            onCancel={() => cancel(item)}
+                            onCancel={() =>
+                                // finished uploads exist on the server: ask what "remove" should mean
+                                item.status === "completed" && item.uploadId && item.uploadToken
+                                    ? setConfirmDelete(item)
+                                    : cancel(item)
+                            }
                             onAttachFile={(file) => attachFile(item, file)}
                             onPlay={() =>
                                 item.uploadId &&
@@ -119,6 +139,47 @@ export default function AdvancedUploader() {
             )}
 
             <VideoPlayerDialog video={playing} onClose={() => setPlaying(null)} />
+
+            <Dialog open={!!confirmDelete} onOpenChange={(open) => !open && !deleting && setConfirmDelete(null)}>
+                <DialogContent className="sm:max-w-md">
+                    <DialogHeader>
+                        <DialogTitle>Delete {confirmDelete?.fileName}?</DialogTitle>
+                        <DialogDescription>
+                            This deletes the file from the server, along with its video stream and thumbnail. It
+                            cannot be undone.
+                        </DialogDescription>
+                    </DialogHeader>
+                    <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                        <Button variant="ghost" disabled={deleting} onClick={() => setConfirmDelete(null)}>
+                            Keep
+                        </Button>
+                        <Button
+                            variant="outline"
+                            disabled={deleting}
+                            onClick={() => {
+                                if (confirmDelete) cancel(confirmDelete);
+                                setConfirmDelete(null);
+                            }}
+                        >
+                            Remove from list only
+                        </Button>
+                        <Button
+                            variant="destructive"
+                            disabled={deleting}
+                            onClick={async () => {
+                                if (!confirmDelete) return;
+                                setDeleting(true);
+                                await deleteFromServer(confirmDelete);
+                                setDeleting(false);
+                                setConfirmDelete(null);
+                            }}
+                        >
+                            {deleting ? <Loader2 className="size-4 animate-spin" /> : <Trash2 className="size-4" />}
+                            Delete
+                        </Button>
+                    </div>
+                </DialogContent>
+            </Dialog>
         </div>
     );
 }

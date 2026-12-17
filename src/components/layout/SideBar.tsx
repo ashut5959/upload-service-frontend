@@ -9,10 +9,11 @@ import {
     SidebarMenuItem,
 } from "@/components/ui/sidebar";
 import { Link } from "@tanstack/react-router";
-import { Home, Upload, Settings, Activity } from "lucide-react";
+import { Home, Upload, Settings, Activity, PlaySquare } from "lucide-react";
 
 const items = [
     { title: "Home", icon: Home, href: "/" },
+    { title: "Videos", icon: PlaySquare, href: "/videos" },
     { title: "Upload", icon: Upload, href: "/upload" },
     { title: "Monitoring", icon: Activity, href: "/monitoring" },
     { title: "Settings", icon: Settings, href: "/settings" },
