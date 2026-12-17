@@ -111,6 +111,8 @@ function pipelineView(item: UploadUIItem): PipelineView | null {
             return { label: "Ready to stream", badge: "success", icon: Clapperboard };
         case "FAILED":
             return { label: "Transcoding failed", badge: "destructive", icon: AlertCircle, detail: s.processingError ?? undefined };
+        case "SKIPPED":
+            return { label: "Stored, not transcoded", badge: "secondary", icon: ShieldCheck, detail: "Automatic transcoding is off in Settings → Video quality." };
     }
 }
 

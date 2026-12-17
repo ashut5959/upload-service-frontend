@@ -14,7 +14,8 @@ export type ServerUploadState =
     | "CANCELED";
 
 // Video pipeline (uploads.processing_state). NONE = not a video, nothing to do.
-export type ProcessingState = "NONE" | "PENDING" | "TRANSCODING" | "READY" | "FAILED";
+// SKIPPED: the owner has automatic transcoding off (Settings → Video quality).
+export type ProcessingState = "NONE" | "PENDING" | "TRANSCODING" | "READY" | "FAILED" | "SKIPPED";
 
 export type TranscodeStage = "downloading" | "transcoding" | "uploading";
 
@@ -72,5 +73,5 @@ export const hlsMasterUrl = (uploadId: string) => `${API_BASE}/uploads/${uploadI
 export function isSettled(s: Pick<UploadStatus, "state"> & { processing: { state: ProcessingState } }) {
     if (s.state === "VALIDATION_FAILED" || s.state === "FAILED" || s.state === "CANCELED") return true;
     if (s.state !== "COMPLETED") return false;
-    return s.processing.state === "NONE" || s.processing.state === "READY" || s.processing.state === "FAILED";
+    return ["NONE", "READY", "FAILED", "SKIPPED"].includes(s.processing.state);
 }

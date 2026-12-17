@@ -5,6 +5,7 @@ import { uploadRoute } from "./upload.route";
 import { monitoringRoute } from "./monitoring.route";
 import { videosRoute } from "./videos.route";
 import { watchRoute } from "./watch.route";
+import { settingsRoute } from "./settings.route";
 
 // Build route tree
 const routeTree = rootRoute.addChildren([
@@ -13,6 +14,7 @@ const routeTree = rootRoute.addChildren([
     monitoringRoute,
     videosRoute,
     watchRoute,
+    settingsRoute,
 ]);
 
 export const router = createRouter({ routeTree });

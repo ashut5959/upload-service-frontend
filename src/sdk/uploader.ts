@@ -17,7 +17,10 @@ type InitResp =
         instantUpload: false;
         uploadId: string;
         uploadToken?: string;
-        partSize?: number; // server can suggest part size
+        // Chunk size the server actually uses; it may clamp the requested one
+        // to the owner's upload settings. Split the file by this, not our own.
+        chunkSize?: number;
+        partSize?: number; // older servers' name for the same thing
         totalParts?: number;
     };
 
@@ -76,6 +79,24 @@ export class Uploader {
         this.opts.concurrency = n;
     }
 
+    // Applies to uploads started after the change; running ones keep the
+    // chunk size they were initialized with.
+    setChunkSize(bytes: number) {
+        this.opts.chunkSize = bytes;
+    }
+
+    setMaxRetries(n: number) {
+        this.opts.maxRetries = n;
+    }
+
+    // Raising it starts queued files right away; lowering it lets running ones finish.
+    setMaxParallelFiles(n: number) {
+        this.maxParallelFiles = Math.max(1, n);
+        while (this.runningRuns.size < this.maxParallelFiles && this.fileQueue.length > 0) {
+            this.fileQueue.shift()!();
+        }
+    }
+
     private schedule(run: () => void) {
         if (this.runningRuns.size < this.maxParallelFiles) {
             run();
@@ -132,7 +153,7 @@ export class Uploader {
             return { uploadId, uploadToken: initResp.uploadToken };
         }
 
-        const partSize = initResp.partSize ?? providedChunkSize;
+        const partSize = initResp.chunkSize ?? initResp.partSize ?? providedChunkSize;
         const totalParts = initResp.totalParts ?? Math.max(1, Math.ceil(totalSize / partSize));
 
         if (!initResp.uploadToken) throw new Error("Server did not return an upload token");

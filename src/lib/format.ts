@@ -1,6 +1,9 @@
+import { getClientSettings } from "@/settings/clientSettings";
+
+// Unit base follows the "File sizes" setting: 1 KB = 1024 (default) or 1000 bytes.
 export function formatBytes(bytes: number, decimals = 2) {
     if (!bytes) return "0 B";
-    const k = 1024;
+    const k = getClientSettings().sizeUnit === "decimal" ? 1000 : 1024;
     const sizes = ["B", "KB", "MB", "GB", "TB"];
     const i = Math.min(sizes.length - 1, Math.floor(Math.log(bytes) / Math.log(k)));
     return `${parseFloat((bytes / Math.pow(k, i)).toFixed(decimals))} ${sizes[i]}`;

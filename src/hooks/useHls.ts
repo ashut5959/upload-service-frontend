@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import Hls, { type HlsConfig, type Level } from "hls.js";
 import { API_BASE, UPLOAD_TOKEN_HEADER } from "@/services/upload.api";
+import { getClientSettings } from "@/settings/clientSettings";
 
 export type Quality = { index: number; label: string };
 
@@ -14,7 +15,7 @@ export interface UseHlsOptions {
     token?: string;
     // Small, cheap stream for hover previews: lowest rendition, short buffer.
     preview?: boolean;
-    autoPlay?: boolean;
+    autoPlay?: boolean; // default: the "Autoplay" setting (previews always play)
     // Seconds to start from (e.g. where the hover preview stopped).
     startAt?: number;
 }
@@ -44,7 +45,8 @@ function errorMessage(status: number | undefined, details: string) {
 }
 
 export function useHls(videoRef: RefObject<HTMLVideoElement | null>, src: string | null, opts: UseHlsOptions = {}) {
-    const { token, preview = false, autoPlay = true, startAt } = opts;
+    const { token, preview = false, startAt } = opts;
+    const autoPlay = opts.autoPlay ?? (preview || getClientSettings().autoplay);
     const hlsRef = useRef<Hls | null>(null);
     const [qualities, setQualities] = useState<Quality[]>([]);
     const [selected, setSelected] = useState(AUTO_QUALITY);
@@ -129,6 +131,22 @@ export function useHls(videoRef: RefObject<HTMLVideoElement | null>, src: string
                     .map(({ index, label }) => ({ index, label }))
             );
             setLoading(false);
+
+            // "Default quality" setting: lock to that height, or the tallest
+            // one below it. Previews stay on the smallest level.
+            const preferred = getClientSettings().playerQuality;
+            if (!preview && preferred !== "auto") {
+                const target = Number(preferred);
+                const fit = data.levels
+                    .map((level, index) => ({ index, height: level.height }))
+                    .filter((l) => l.height && l.height <= target)
+                    .sort((a, b) => b.height - a.height)[0];
+                if (fit) {
+                    hls.currentLevel = fit.index;
+                    setSelected(fit.index);
+                }
+            }
+
             if (autoPlay) void playWithFallback(el, () => setAutoMuted(true));
         });
 

@@ -5,6 +5,8 @@ import type { UploadCallbacks } from "@/sdk/type";
 import { useNetworkStatus } from "@/hooks/useNetworkStatus";
 import { useNetworkQuality } from "@/hooks/useNetworkQuality";
 import { saveQueue, loadQueue } from "./uploadStore";
+import { getClientSettings, useClientSettings } from "@/settings/clientSettings";
+import { notify } from "@/settings/notify";
 import {
     deleteUpload,
     getUploadStatus,
@@ -48,20 +50,24 @@ export type UploadUIItem = {
 
 const STATUS_POLL_MS = 4000;
 
+const MB = 1024 * 1024;
+const initialSettings = getClientSettings();
+
 const uploader = new Uploader({
     apiBase: import.meta.env.VITE_BASE_API_URL || "http://localhost:3001",
-    chunkSize: 5 * 1024 * 1024,
-    concurrency: 4,
+    chunkSize: initialSettings.chunkSizeMB * MB,
+    concurrency: initialSettings.chunkConcurrency,
+    maxRetries: initialSettings.maxRetries,
     initFields: {
         // TODO: replace with the signed-in user/tenant once auth is wired up.
+        // Keep in sync with CURRENT_USER in services/settings.api.ts.
         uploadedById: "1234567",
         uploadedByType: "user",
         tenantId: "1234567",
         metadata: { purpose: "tutorial_video" },
     },
 });
-
-const MAX_PARALLEL_FILES = 2;
+uploader.setMaxParallelFiles(initialSettings.parallelFiles);
 
 function formatSpeed(bps: number) {
     if (!bps || !isFinite(bps)) return "--";
@@ -94,13 +100,29 @@ export function useUploaderManager() {
     const removedIds = useRef(new Set<string>());
     const queueLoaded = useRef(false);
 
+    const settings = useClientSettings();
     const network = useNetworkQuality();
-    const throttledConcurrency =
-        network.isCellular || network.saveData ? 1 : network.effectiveType === "3g" ? 2 : 4;
+    // "Adaptive speed": never more than the user's setting, fewer on slow or
+    // data-saving connections.
+    const throttledConcurrency = !settings.adaptiveSpeed
+        ? settings.chunkConcurrency
+        : Math.min(
+              settings.chunkConcurrency,
+              network.isCellular || network.saveData ? 1 : network.effectiveType === "3g" ? 2 : settings.chunkConcurrency
+          );
+    // "WiFi only": hold automatic starts while the browser reports a cellular link.
+    const onCellular = network.connectionType === "cellular";
+    const holdForWifi = settings.wifiOnly && onCellular;
 
     useEffect(() => {
         uploader.setConcurrency(throttledConcurrency);
     }, [throttledConcurrency]);
+
+    useEffect(() => {
+        uploader.setChunkSize(settings.chunkSizeMB * MB);
+        uploader.setMaxRetries(settings.maxRetries);
+        uploader.setMaxParallelFiles(settings.parallelFiles);
+    }, [settings.chunkSizeMB, settings.maxRetries, settings.parallelFiles]);
 
     const updateItem = (id: string, patch: Partial<UploadUIItem>) =>
         setItems((prev) => prev.map((i) => (i.id === id ? { ...i, ...patch } : i)));
@@ -164,6 +186,8 @@ export function useUploaderManager() {
             delete resumeAttempts.current[itemId];
             const tId = toastIds.current[itemId];
             delete toastIds.current[itemId];
+
+            if (getClientSettings().notifyOnComplete) notify("Upload complete", fileName);
 
             if (info.instant) {
                 toast.success(`${fileName} already exists — instant upload!`, {
@@ -287,6 +311,7 @@ export function useUploaderManager() {
                         });
                         if (prev?.processing !== "READY" && s.processing.state === "READY") {
                             toast.success(`${item.fileName} is ready to stream`, { duration: 4000 });
+                            if (getClientSettings().notifyOnComplete) notify("Video ready to stream", item.fileName);
                         } else if (prev?.processing !== "FAILED" && s.processing.state === "FAILED") {
                             toast.error(`Transcoding failed: ${item.fileName}`, {
                                 description: s.processing.error ?? undefined,
@@ -343,10 +368,24 @@ export function useUploaderManager() {
         }, delay);
     };
 
+    /* ---------- Warn before closing the tab mid-upload ---------- */
+    const transferring = items.some((i) => i.status === "uploading" || i.status === "hashing");
+    useEffect(() => {
+        if (!settings.warnOnClose || !transferring) return;
+        const onBeforeUnload = (e: BeforeUnloadEvent) => {
+            e.preventDefault();
+            e.returnValue = ""; // older browsers need it set to show the prompt
+        };
+        window.addEventListener("beforeunload", onBeforeUnload);
+        return () => window.removeEventListener("beforeunload", onBeforeUnload);
+    }, [settings.warnOnClose, transferring]);
+
     /* ---------- Auto start queue ---------- */
     useEffect(() => {
+        // Off: queued files wait for "Start now". WiFi only: wait for a non-cellular link.
+        if (!settings.autoStart || holdForWifi) return;
         const active = items.filter((i) => i.status === "uploading" || i.status === "hashing").length;
-        const available = MAX_PARALLEL_FILES - active;
+        const available = settings.parallelFiles - active;
         if (available <= 0) return;
 
         items
@@ -354,7 +393,7 @@ export function useUploaderManager() {
             .slice(0, available)
             .forEach(startUpload);
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [items]);
+    }, [items, settings.autoStart, settings.parallelFiles, holdForWifi]);
 
     const addFiles = (files: File[]) => {
         const newItems: UploadUIItem[] = files.map((file) => ({
@@ -441,5 +480,5 @@ export function useUploaderManager() {
         },
     });
 
-    return { items, setItems, addFiles, attachFile, startUpload, pause, resume, cancel, deleteFromServer, retryAllFailed, pauseAll, resumeAll };
+    return { holdForWifi, items, setItems, addFiles, attachFile, startUpload, pause, resume, cancel, deleteFromServer, retryAllFailed, pauseAll, resumeAll };
 }
