@@ -47,6 +47,9 @@ export interface TranscodingVideo {
     size: number;
     processingState: "PENDING" | "TRANSCODING" | "READY" | "FAILED";
     processingError: string | null;
+    progress: number | null; // 0–100 while transcoding
+    stage: "downloading" | "transcoding" | "uploading" | null;
+    etaSec: number | null;
     since: string; // when it entered its current state
     uploadedById: string;
     tenantId: string | null;

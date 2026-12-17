@@ -10,12 +10,13 @@ import {
     type TranscodingReport,
     type UploadTimeseries,
 } from "@/services/report.api";
-import { formatBytes } from "@/lib/format";
+import { formatBytes, formatDuration } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Progress } from "@/components/ui/progress";
 
 const REFRESH_MS = 10_000;
 
@@ -43,15 +44,7 @@ const PROCESSING_STATE_TO_BUCKET: Record<TranscodingReport["active"][number]["pr
     FAILED: "failed",
 };
 
-function elapsed(since: string) {
-    const sec = Math.max(0, Math.round((Date.now() - new Date(since).getTime()) / 1000));
-    if (sec < 60) return `${sec}s`;
-    const min = Math.floor(sec / 60);
-    if (min < 60) return `${min}m ${sec % 60}s`;
-    const h = Math.floor(min / 60);
-    if (h < 48) return `${h}h ${min % 60}m`;
-    return `${Math.floor(h / 24)}d`;
-}
+const elapsed = (since: string) => formatDuration((Date.now() - new Date(since).getTime()) / 1000);
 
 const STATE_TO_BUCKET: Record<string, Bucket> = {
     INIT: "pending",
@@ -445,6 +438,7 @@ function TranscodingSection({ report, error }: { report?: TranscodingReport; err
                                         <th className="px-3 py-2 font-medium">#</th>
                                         <th className="px-3 py-2 font-medium">Video</th>
                                         <th className="px-3 py-2 font-medium">State</th>
+                                        <th className="px-3 py-2 font-medium">Progress</th>
                                         <th className="px-3 py-2 font-medium">For</th>
                                         <th className="px-3 py-2 text-right font-medium">Size</th>
                                     </tr>
@@ -461,6 +455,27 @@ function TranscodingSection({ report, error }: { report?: TranscodingReport; err
                                                 <td className="max-w-64 truncate px-3 py-2" title={v.filename}>{v.filename}</td>
                                                 <td className="px-3 py-2">
                                                     <Badge variant={PROCESSING_META[b].badge}>{PROCESSING_META[b].label}</Badge>
+                                                </td>
+                                                <td className="min-w-36 px-3 py-2">
+                                                    {running ? (
+                                                        <div className="flex flex-col gap-1">
+                                                            <div className="flex items-center gap-2">
+                                                                <Progress value={v.progress ?? 0} className="h-1.5" />
+                                                                <span className="w-9 text-right text-xs font-medium tabular-nums">{v.progress ?? 0}%</span>
+                                                            </div>
+                                                            <span className="text-[11px] text-muted-foreground">
+                                                                {v.stage === "downloading"
+                                                                    ? "Preparing"
+                                                                    : v.stage === "uploading"
+                                                                      ? "Publishing"
+                                                                      : v.etaSec != null
+                                                                        ? `~${formatDuration(v.etaSec)} left`
+                                                                        : "Estimating…"}
+                                                            </span>
+                                                        </div>
+                                                    ) : (
+                                                        <span className="text-xs text-muted-foreground">Waiting</span>
+                                                    )}
                                                 </td>
                                                 <td
                                                     className="px-3 py-2 tabular-nums text-muted-foreground"

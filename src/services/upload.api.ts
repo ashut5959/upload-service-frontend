@@ -16,6 +16,8 @@ export type ServerUploadState =
 // Video pipeline (uploads.processing_state). NONE = not a video, nothing to do.
 export type ProcessingState = "NONE" | "PENDING" | "TRANSCODING" | "READY" | "FAILED";
 
+export type TranscodeStage = "downloading" | "transcoding" | "uploading";
+
 export interface UploadStatus {
     uploadId: string;
     state: ServerUploadState;
@@ -26,6 +28,10 @@ export interface UploadStatus {
         state: ProcessingState;
         error: string | null;
         updatedAt: string | null;
+        // live while TRANSCODING
+        progress: number | null; // 0–100
+        stage: TranscodeStage | null;
+        etaSec: number | null;
         hlsPlaylist: string | null;
     };
 }

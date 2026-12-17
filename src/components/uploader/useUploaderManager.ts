@@ -5,7 +5,14 @@ import type { UploadCallbacks } from "@/sdk/type";
 import { useNetworkStatus } from "@/hooks/useNetworkStatus";
 import { useNetworkQuality } from "@/hooks/useNetworkQuality";
 import { saveQueue, loadQueue } from "./uploadStore";
-import { getUploadStatus, HttpError, isSettled, type ProcessingState, type ServerUploadState } from "@/services/upload.api";
+import {
+    getUploadStatus,
+    HttpError,
+    isSettled,
+    type ProcessingState,
+    type ServerUploadState,
+    type TranscodeStage,
+} from "@/services/upload.api";
 
 export type UploadUIItem = {
     id: string;
@@ -28,6 +35,9 @@ export type UploadUIItem = {
         state: ServerUploadState;
         processing: ProcessingState;
         processingError: string | null;
+        progress: number | null;
+        stage: TranscodeStage | null;
+        etaSec: number | null;
         settled: boolean;
     };
     // the server stopped answering for this upload (deleted, token rejected)
@@ -266,6 +276,9 @@ export function useUploaderManager() {
                                 state: s.state,
                                 processing: s.processing.state,
                                 processingError: s.processing.error,
+                                progress: s.processing.progress,
+                                stage: s.processing.stage,
+                                etaSec: s.processing.etaSec,
                                 settled,
                             },
                         });

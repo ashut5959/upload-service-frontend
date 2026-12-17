@@ -29,7 +29,7 @@ import { Badge } from "../ui/badge";
 import { Progress } from "../ui/progress";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { cn } from "@/lib/utils";
-import { formatBytes } from "@/lib/format";
+import { formatBytes, formatDuration } from "@/lib/format";
 import type { UploadUIItem } from "./useUploaderManager";
 
 type BadgeVariant = "secondary" | "info" | "warning" | "success" | "destructive";
@@ -95,7 +95,18 @@ function pipelineView(item: UploadUIItem): PipelineView | null {
         case "PENDING":
             return { label: "Waiting to transcode", badge: "secondary", icon: Clock, detail: "Queued for HLS conversion." };
         case "TRANSCODING":
-            return { label: "Transcoding", badge: "info", icon: Loader2, spin: true, detail: "Converting to 1080p / 720p / 480p / 360p HLS. Long videos can take a while." };
+            return {
+                label: s.stage === "downloading" ? "Preparing" : s.stage === "uploading" ? "Publishing" : "Transcoding",
+                badge: "info",
+                icon: Loader2,
+                spin: true,
+                detail:
+                    s.stage === "downloading"
+                        ? "Fetching the source file for conversion."
+                        : s.stage === "uploading"
+                          ? "Saving the HLS stream."
+                          : "Converting to 1080p / 720p / 480p / 360p HLS.",
+            };
         case "READY":
             return { label: "Ready to stream", badge: "success", icon: Clapperboard };
         case "FAILED":
@@ -247,6 +258,20 @@ export function UploadItem({
                             Play
                         </Button>
                     )}
+                </div>
+            )}
+
+            {item.server?.processing === "TRANSCODING" && !item.trackingLost && (
+                <div className="space-y-1.5">
+                    <Progress value={item.server.progress ?? 0} />
+                    <div className="flex items-center justify-between text-xs text-muted-foreground">
+                        <span>
+                            {item.server.etaSec != null
+                                ? `About ${formatDuration(item.server.etaSec)} left`
+                                : "Estimating time left…"}
+                        </span>
+                        <span className="font-medium tabular-nums">{item.server.progress ?? 0}%</span>
+                    </div>
                 </div>
             )}
         </div>
