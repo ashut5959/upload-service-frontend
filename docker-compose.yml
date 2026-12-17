@@ -5,11 +5,11 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        VITE_BASE_API_URL: ${VITE_BASE_API_URL:-http://localhost:3001}
     container_name: upload-client
     ports:
       - "3000:80"
-    environment:
-      - NODE_ENV=production
     restart: unless-stopped
     networks:
       - upload-network

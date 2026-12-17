@@ -14,6 +14,10 @@ RUN bun install --frozen-lockfile
 # Copy source code
 COPY . .
 
+# Vite inlines VITE_* variables at build time, so the API URL must be passed as a build arg
+ARG VITE_BASE_API_URL
+ENV VITE_BASE_API_URL=$VITE_BASE_API_URL
+
 # Build the application
 RUN bun run build
 

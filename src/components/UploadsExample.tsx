@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { Uploader } from "@/sdk/uploader";
 
-const uploader = new Uploader({ apiBase: "http://localhost:3001", chunkSize: 5 * 1024 * 1024, concurrency: 4 });
+const uploader = new Uploader({ apiBase: import.meta.env.VITE_BASE_API_URL || "http://localhost:3001", chunkSize: 5 * 1024 * 1024, concurrency: 4 });
 
 export default function UploadExample() {
     const inputRef = useRef<HTMLInputElement | null>(null);

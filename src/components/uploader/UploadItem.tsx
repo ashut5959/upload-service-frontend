@@ -1,68 +1,130 @@
-// import { Button } from "@/components/ui/button";
-// import { Pause, Play, Trash2 } from "lucide-react";
-// import { UploadProgress } from "./UploadProgress";
-// import type { UploadUIItem } from "./useUploaderManager";
-
-import { Pause, Play, Trash2 } from "lucide-react";
+import type { ComponentType } from "react";
+import {
+    AlertCircle,
+    AlertTriangle,
+    CheckCircle2,
+    Clock,
+    Clapperboard,
+    File,
+    FileArchive,
+    FileAudio,
+    FileCode,
+    FileImage,
+    FileSpreadsheet,
+    FileText,
+    FileVideo,
+    Loader2,
+    Pause,
+    PauseCircle,
+    Play,
+    PlayCircle,
+    RotateCcw,
+    ShieldCheck,
+    Trash2,
+    XCircle,
+    Zap,
+} from "lucide-react";
 import { Button } from "../ui/button";
+import { Badge } from "../ui/badge";
+import { Progress } from "../ui/progress";
+import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
+import { cn } from "@/lib/utils";
+import { formatBytes } from "@/lib/format";
 import type { UploadUIItem } from "./useUploaderManager";
-import { UploadProgress } from "./UploadProgress";
 
-// export function UploadItem({
-//     item,
-//     onStart,
-//     onPause,
-//     onResume,
-//     onCancel,
-// }: {
-//     item: UploadUIItem;
-//     onStart: () => void;
-//     onPause: () => void;
-//     onResume: () => void;
-//     onCancel: () => void;
-// }) {
-//     return (
-//         <div className="p-4 border rounded-lg bg-background">
-//             <div className="flex justify-between items-center">
-//                 <div>
-//                     <div className="font-medium">{item.file.name}</div>
-//                     <div className="text-xs text-muted-foreground">
-//                         {(item.file.size / 1024 / 1024).toFixed(2)} MB
-//                     </div>
-//                 </div>
+type BadgeVariant = "secondary" | "info" | "warning" | "success" | "destructive";
+type ProgressVariant = "default" | "success" | "warning" | "destructive";
 
-//                 <div className="flex gap-2">
-//                     {item.status === "queued" && (
-//                         <Button size="sm" onClick={onStart}>Start</Button>
-//                     )}
-//                     {item.status === "uploading" && (
-//                         <Button size="icon" variant="outline" onClick={onPause}>
-//                             <Pause className="h-4 w-4" />
-//                         </Button>
-//                     )}
-//                     {item.status === "paused" && (
-//                         <Button size="icon" variant="outline" onClick={onResume}>
-//                             <Play className="h-4 w-4" />
-//                         </Button>
-//                     )}
-//                     <Button size="icon" variant="destructive" onClick={onCancel}>
-//                         <Trash2 className="h-4 w-4" />
-//                     </Button>
-//                 </div>
-//             </div>
+const STATUS_CONFIG: Record<
+    UploadUIItem["status"],
+    { label: string; badge: BadgeVariant; progress: ProgressVariant; icon: ComponentType<{ className?: string }>; spin?: boolean }
+> = {
+    queued: { label: "Queued", badge: "secondary", progress: "default", icon: Clock },
+    hashing: { label: "Verifying", badge: "info", progress: "default", icon: Loader2, spin: true },
+    uploading: { label: "Uploading", badge: "info", progress: "default", icon: Loader2, spin: true },
+    paused: { label: "Paused", badge: "warning", progress: "warning", icon: PauseCircle },
+    completed: { label: "Completed", badge: "success", progress: "success", icon: CheckCircle2 },
+    failed: { label: "Failed", badge: "destructive", progress: "destructive", icon: AlertCircle },
+    canceled: { label: "Canceled", badge: "secondary", progress: "default", icon: XCircle },
+};
 
-//             <div className="mt-3">
-//                 <UploadProgress value={item.progress} />
-//                 <div className="text-xs text-muted-foreground mt-1 flex gap-3">
-//                     <span>{item.status}</span>
-//                     {item.speed && <span>{item.speed}</span>}
-//                     {item.eta && <span>ETA {item.eta}</span>}
-//                 </div>
-//             </div>
-//         </div>
-//     );
-// }
+const FILE_VISUALS: { extensions: string[]; icon: ComponentType<{ className?: string }>; className: string }[] = [
+    { extensions: ["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "heic"], icon: FileImage, className: "bg-violet-500/10 text-violet-600 dark:text-violet-400" },
+    { extensions: ["mp4", "mov", "avi", "mkv", "webm"], icon: FileVideo, className: "bg-rose-500/10 text-rose-600 dark:text-rose-400" },
+    { extensions: ["mp3", "wav", "flac", "aac", "ogg"], icon: FileAudio, className: "bg-amber-500/10 text-amber-600 dark:text-amber-400" },
+    { extensions: ["zip", "rar", "7z", "tar", "gz"], icon: FileArchive, className: "bg-orange-500/10 text-orange-600 dark:text-orange-400" },
+    { extensions: ["js", "ts", "tsx", "jsx", "py", "go", "rs", "java", "json", "yml", "yaml", "css", "html"], icon: FileCode, className: "bg-blue-500/10 text-blue-600 dark:text-blue-400" },
+    { extensions: ["xls", "xlsx", "csv"], icon: FileSpreadsheet, className: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400" },
+    { extensions: ["pdf", "doc", "docx", "txt", "md"], icon: FileText, className: "bg-sky-500/10 text-sky-600 dark:text-sky-400" },
+];
 
+function getFileVisual(name: string) {
+    const ext = name.split(".").pop()?.toLowerCase() ?? "";
+    const match = FILE_VISUALS.find((v) => v.extensions.includes(ext));
+    return match ?? { icon: File, className: "bg-muted text-muted-foreground" };
+}
+
+type PipelineView = {
+    label: string;
+    badge: BadgeVariant;
+    icon: ComponentType<{ className?: string }>;
+    spin?: boolean;
+    detail?: string;
+};
+
+// What happens on the server after the bytes are in: verification, then (for
+// videos) transcoding to HLS. Null when there is nothing to show.
+function pipelineView(item: UploadUIItem): PipelineView | null {
+    if (item.status !== "completed" || !item.uploadToken) return null;
+    if (item.trackingLost) {
+        return { label: "Status unavailable", badge: "secondary", icon: AlertCircle, detail: "The server no longer recognises this upload." };
+    }
+
+    const s = item.server;
+    if (!s || s.state === "STAGED" || s.state === "VALIDATING" || s.state === "UPLOADING" || s.state === "INIT") {
+        return { label: "Verifying on server", badge: "info", icon: Loader2, spin: true, detail: "Checking size and checksum, then moving to permanent storage." };
+    }
+    if (s.state === "VALIDATION_FAILED" || s.state === "FAILED") {
+        return { label: "Verification failed", badge: "destructive", icon: AlertCircle, detail: "The server rejected the file after upload." };
+    }
+    if (s.state === "CANCELED") return { label: "Canceled on server", badge: "secondary", icon: XCircle };
+
+    switch (s.processing) {
+        case "NONE":
+            return { label: "Stored", badge: "success", icon: ShieldCheck, detail: "Verified and stored." };
+        case "PENDING":
+            return { label: "Waiting to transcode", badge: "secondary", icon: Clock, detail: "Queued for HLS conversion." };
+        case "TRANSCODING":
+            return { label: "Transcoding", badge: "info", icon: Loader2, spin: true, detail: "Converting to 1080p / 720p / 480p / 360p HLS. Long videos can take a while." };
+        case "READY":
+            return { label: "Ready to stream", badge: "success", icon: Clapperboard };
+        case "FAILED":
+            return { label: "Transcoding failed", badge: "destructive", icon: AlertCircle, detail: s.processingError ?? undefined };
+    }
+}
+
+function ActionButton({
+    label,
+    icon: Icon,
+    onClick,
+    variant = "outline",
+}: {
+    label: string;
+    icon: ComponentType<{ className?: string }>;
+    onClick: () => void;
+    variant?: "outline" | "destructive";
+}) {
+    return (
+        <Tooltip>
+            <TooltipTrigger asChild>
+                <Button size="icon-sm" variant={variant} onClick={onClick} aria-label={label}>
+                    <Icon className="size-4" />
+                </Button>
+            </TooltipTrigger>
+            <TooltipContent>{label}</TooltipContent>
+        </Tooltip>
+    );
+}
 
 export function UploadItem({
     item,
@@ -70,7 +132,8 @@ export function UploadItem({
     onPause,
     onResume,
     onCancel,
-    onAttachFile, // 👈 new
+    onAttachFile,
+    onPlay,
 }: {
     item: UploadUIItem;
     onStart: () => void;
@@ -78,77 +141,114 @@ export function UploadItem({
     onResume: () => void;
     onCancel: () => void;
     onAttachFile: (file: File) => void;
+    onPlay: () => void;
 }) {
+    const status = STATUS_CONFIG[item.status];
+    const pipeline = pipelineView(item);
+    const canPlay = item.server?.processing === "READY" && !item.trackingLost;
+    const visual = getFileVisual(item.fileName);
+    const StatusIcon = status.icon;
+
     return (
-        <div className="p-4 border rounded-lg bg-background">
-            <div className="flex justify-between items-center">
-                <div>
-                    <div className="font-medium">
-                        {item.file?.name ?? "File not attached"}
+        <div className="flex flex-col gap-3 rounded-xl border bg-card p-4 shadow-sm transition-shadow hover:shadow-md">
+            <div className="flex items-start justify-between gap-3">
+                <div className="flex min-w-0 items-center gap-3">
+                    <div className={cn("flex size-10 shrink-0 items-center justify-center rounded-lg", visual.className)}>
+                        <visual.icon className="size-5" />
                     </div>
 
-                    {item.file && (
-                        <div className="text-xs text-muted-foreground">
-                            {(item.file.size / 1024 / 1024).toFixed(2)} MB
+                    <div className="min-w-0">
+                        <div className="truncate text-sm font-medium" title={item.fileName}>
+                            {item.fileName}
                         </div>
-                    )}
-
-                    {item.needsFile && (
-                        <div className="text-xs text-orange-500">
-                            File required to resume
+                        <div className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
+                            <span>{formatBytes(item.fileSize)}</span>
+                            <Badge variant={status.badge}>
+                                <StatusIcon className={cn("size-3", status.spin && "animate-spin")} />
+                                {status.label}
+                            </Badge>
                         </div>
-                    )}
+                    </div>
                 </div>
 
-                <div className="flex gap-2">
-                    {item.status === "queued" && (
-                        <Button size="sm" onClick={onStart}>
-                            Start
-                        </Button>
-                    )}
-
-                    {item.status === "uploading" && (
-                        <Button size="icon" variant="outline" onClick={onPause}>
-                            <Pause className="h-4 w-4" />
-                        </Button>
-                    )}
-
+                <div className="flex shrink-0 items-center gap-1">
+                    {canPlay && <ActionButton label="Play video" icon={PlayCircle} onClick={onPlay} />}
+                    {item.status === "queued" && !item.needsFile && <ActionButton label="Start now" icon={Play} onClick={onStart} />}
+                    {item.status === "uploading" && <ActionButton label="Pause" icon={Pause} onClick={onPause} />}
                     {item.status === "paused" && !item.needsFile && (
-                        <Button size="icon" variant="outline" onClick={onResume}>
-                            <Play className="h-4 w-4" />
-                        </Button>
+                        <ActionButton label="Resume" icon={Play} onClick={onResume} />
                     )}
+                    {item.status === "failed" && !item.needsFile && <ActionButton label="Retry" icon={RotateCcw} onClick={onStart} />}
+                    <ActionButton label="Remove" icon={Trash2} variant="destructive" onClick={onCancel} />
+                </div>
+            </div>
 
-                    {item.needsFile && (
-                        <label>
+            {item.needsFile ? (
+                <div className="flex items-center gap-2 rounded-md bg-amber-500/10 px-3 py-2 text-xs text-amber-600 dark:text-amber-400">
+                    <AlertTriangle className="size-3.5 shrink-0" />
+                    <span className="flex-1">Reattach this file to resume the upload</span>
+                    <Button size="sm" variant="secondary" asChild>
+                        <label className="cursor-pointer">
+                            Attach file
                             <input
                                 type="file"
                                 hidden
                                 onChange={(e) => {
                                     const file = e.target.files?.[0];
+                                    e.target.value = "";
                                     if (file) onAttachFile(file);
                                 }}
                             />
-                            <Button size="sm" variant="secondary">
-                                Attach file
-                            </Button>
                         </label>
-                    )}
-
-                    <Button size="icon" variant="destructive" onClick={onCancel}>
-                        <Trash2 className="h-4 w-4" />
                     </Button>
                 </div>
-            </div>
-
-            <div className="mt-3">
-                <UploadProgress value={item.progress} />
-                <div className="text-xs text-muted-foreground mt-1 flex gap-3">
-                    <span>{item.status}</span>
-                    {item.speed && <span>{item.speed}</span>}
-                    {item.eta && <span>ETA {item.eta}</span>}
+            ) : (
+                <div className="space-y-1.5">
+                    <Progress
+                        value={item.progress}
+                        variant={status.progress}
+                        indeterminate={item.status === "hashing"}
+                    />
+                    <div className="flex items-center justify-between text-xs text-muted-foreground">
+                        <span className="flex items-center gap-3">
+                            {item.status === "uploading" && item.speed && (
+                                <span className="flex items-center gap-1">
+                                    <Zap className="size-3" />
+                                    {item.speed}
+                                </span>
+                            )}
+                            {item.status === "uploading" && item.eta && (
+                                <span className="flex items-center gap-1">
+                                    <Clock className="size-3" />
+                                    ETA {item.eta}
+                                </span>
+                            )}
+                        </span>
+                        <span className="font-medium tabular-nums">{Math.round(item.progress)}%</span>
+                    </div>
                 </div>
-            </div>
+            )}
+
+            {pipeline && (
+                <div className="flex items-center gap-2 border-t pt-3 text-xs text-muted-foreground">
+                    <span className="shrink-0">Server</span>
+                    <Badge variant={pipeline.badge}>
+                        <pipeline.icon className={cn("size-3", pipeline.spin && "animate-spin")} />
+                        {pipeline.label}
+                    </Badge>
+                    {pipeline.detail && (
+                        <span className="min-w-0 truncate" title={pipeline.detail}>
+                            {pipeline.detail}
+                        </span>
+                    )}
+                    {canPlay && (
+                        <Button size="sm" variant="secondary" className="ml-auto h-7" onClick={onPlay}>
+                            <Play className="size-3.5" />
+                            Play
+                        </Button>
+                    )}
+                </div>
+            )}
         </div>
     );
 }

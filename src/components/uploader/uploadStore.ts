@@ -3,27 +3,53 @@ import type { UploadUIItem } from "./useUploaderManager";
 
 const KEY = "upload-queue";
 
+type StoredItem = Omit<UploadUIItem, "file"> & { file?: { name?: string; size?: number } };
+
 export async function saveQueue(items: UploadUIItem[]) {
-    await set(
-        KEY,
-        items.map(i => ({
-            ...i,
-            file: undefined, // cannot persist File
-            status: i.status === "uploading" ? "paused" : i.status,
-        }))
-    );
+    try {
+        await set(
+            KEY,
+            items.map((i) => ({
+                ...i,
+                file: undefined, // a File cannot be persisted
+                status: i.status === "uploading" ? "paused" : i.status,
+            }))
+        );
+    } catch (e) {
+        console.warn("Uploader: failed to persist queue", e);
+    }
 }
 
-
 export async function loadQueue(): Promise<UploadUIItem[]> {
-    const items: UploadUIItem[] = (await get(KEY)) ?? [];
+    let stored: StoredItem[] = [];
+    try {
+        stored = (await get(KEY)) ?? [];
+    } catch (e) {
+        console.warn("Uploader: failed to load queue", e);
+    }
 
-    return items.map(i => ({
-        ...i,
-        // Nothing is uploading after refresh
-        status: i.status === "uploading" ? "paused" : i.status,
+    return stored.map((i) => {
+        // Nothing is running after a refresh. An item that never got an uploadId
+        // has nothing on the server to resume, so it goes back to the queue.
+        let status: UploadUIItem["status"] = i.status;
+        if (status === "uploading") status = "paused";
+        if (status === "hashing") status = "queued";
+        if (status === "paused" && !i.uploadId) status = "queued";
 
-        // 👇 tells UI that file must be re-attached
-        needsFile: i.status === "paused" && !i.file,
-    }));
+        const unfinished = status !== "completed" && status !== "canceled";
+
+        return {
+            ...i,
+            file: undefined,
+            fileName: i.fileName ?? i.file?.name ?? "Unknown file",
+            fileSize: i.fileSize ?? i.file?.size ?? 0,
+            status,
+            speed: undefined,
+            eta: undefined,
+            _lastBytes: undefined,
+            _lastTime: undefined,
+            // the File is gone, so every unfinished item needs the user to reattach it
+            needsFile: unfinished,
+        };
+    });
 }

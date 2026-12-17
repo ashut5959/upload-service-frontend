@@ -1,30 +1,52 @@
 import { useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 import { Uploader } from "@/sdk/uploader";
-import { saveQueue, loadQueue } from "./uploadStore";
-import { toast } from "sonner"
+import type { UploadCallbacks } from "@/sdk/type";
 import { useNetworkStatus } from "@/hooks/useNetworkStatus";
 import { useNetworkQuality } from "@/hooks/useNetworkQuality";
+import { saveQueue, loadQueue } from "./uploadStore";
+import { getUploadStatus, HttpError, isSettled, type ProcessingState, type ServerUploadState } from "@/services/upload.api";
 
 export type UploadUIItem = {
     id: string;
-    file: File;
+    // A File cannot be persisted, so after a reload this is undefined until the user reattaches it.
+    file?: File;
+    fileName: string;
+    fileSize: number;
     progress: number;
-    status: "queued" | "uploading" | "paused" | "completed" | "failed" | "canceled";
+    status: "queued" | "hashing" | "uploading" | "paused" | "completed" | "failed" | "canceled";
     speed?: string;
     eta?: string;
     uploadId?: string;
     _lastBytes?: number;
     _lastTime?: number;
     needsFile?: boolean;
+    // Kept after the transfer so we can follow server-side finalization and
+    // transcoding, and play the result. Persisted with the queue (IndexedDB).
+    uploadToken?: string;
+    server?: {
+        state: ServerUploadState;
+        processing: ProcessingState;
+        processingError: string | null;
+        settled: boolean;
+    };
+    // the server stopped answering for this upload (deleted, token rejected)
+    trackingLost?: boolean;
 };
 
-type ToastMap = Record<string, string | number>;
-
+const STATUS_POLL_MS = 4000;
 
 const uploader = new Uploader({
-    apiBase: "http://localhost:3001",
+    apiBase: import.meta.env.VITE_BASE_API_URL || "http://localhost:3001",
     chunkSize: 5 * 1024 * 1024,
     concurrency: 4,
+    initFields: {
+        // TODO: replace with the signed-in user/tenant once auth is wired up.
+        uploadedById: "1234567",
+        uploadedByType: "user",
+        tenantId: "1234567",
+        metadata: { purpose: "tutorial_video" },
+    },
 });
 
 const MAX_PARALLEL_FILES = 2;
@@ -43,238 +65,76 @@ function formatETA(seconds: number) {
     return `${m}m ${s}s`;
 }
 
+function errorMessage(err: unknown) {
+    return err instanceof Error ? err.message : String(err);
+}
+
 export function useUploaderManager() {
     const [items, setItems] = useState<UploadUIItem[]>([]);
-    const [toastIds, setToastIds] = useState<ToastMap>({});
-    // const isTabVisible = () => document.visibilityState === "visible";
+
+    // Refs so async callbacks always see current values instead of a stale render's.
+    const itemsRef = useRef(items);
+    useEffect(() => {
+        itemsRef.current = items;
+    }, [items]);
+    const toastIds = useRef<Record<string, string | number>>({});
+    const resumeAttempts = useRef<Record<string, number>>({});
+    const removedIds = useRef(new Set<string>());
+    const queueLoaded = useRef(false);
 
     const network = useNetworkQuality();
-
     const throttledConcurrency =
-        network.isCellular || network.saveData
-            ? 1
-            : network.effectiveType === "3g"
-                ? 2
-                : 4;
-    const resumeAttempts = useRef<Record<string, number>>({});
-
-
-    /* ---------- Load persisted queue ---------- */
-    useEffect(() => {
-        loadQueue().then(items => {
-
-            console.log(items)
-            setItems(items);
-
-            // items.forEach(item => {
-            //     if (item.status === "uploading") {
-            //         // after reload, treat as paused
-            //         uploader.pause(item.uploadId!);
-            //     }
-            // });
-        });
-    }, []);
-
-
-    /* ---------- Persist queue ---------- */
-    useEffect(() => {
-        saveQueue(items);
-    }, [items]);
-
-    const startUpload = async (item: UploadUIItem) => {
-        setItems(prev =>
-            prev.map(i => i.id === item.id ? { ...i, status: "uploading" } : i)
-        );
-
-        // 🔔 create per-file toast
-        const toastId = toast.loading(`Uploading ${item.file.name}`, {
-            description: "Starting...",
-        });
-
-        // save toast id so we can update the SAME toast
-        setToastIds(prev => ({ ...prev, [item.id]: toastId }));
-
-        try {
-            const { uploadId } = await uploader.uploadFile(item.file, {
-                onProgress: (percent, uploaded, total) => {
-                    const now = Date.now();
-
-                    setItems(prev =>
-                        prev.map(i => {
-                            if (i.id !== item.id) return i;
-
-                            const lastBytes = i._lastBytes ?? uploaded;
-                            const lastTime = i._lastTime ?? now;
-
-                            const deltaBytes = uploaded - lastBytes;
-                            const deltaTime = (now - lastTime) / 1000;
-
-                            const speed = deltaTime > 0 ? deltaBytes / deltaTime : 0;
-                            const eta = speed > 0 ? (total - uploaded) / speed : Infinity;
-
-                            // 🔔 update toast
-                            const toastId = toastIds[item.id];
-                            if (toastId) {
-                                toast.loading(`Uploading ${item.file.name}`, {
-                                    id: toastId,
-                                    description: `${percent}% • ${formatSpeed(speed)} • ETA ${formatETA(eta)}`,
-                                });
-                            }
-
-                            return {
-                                ...i,
-                                progress: percent,
-                                speed: formatSpeed(speed),
-                                eta: formatETA(eta),
-                                _lastBytes: uploaded,
-                                _lastTime: now,
-                            };
-                        })
-                    );
-                },
-
-                onComplete: () => {
-                    const toastId = toastIds[item.id];
-
-                    toast.success(`Uploaded ${item.file.name}`, {
-                        id: toastId,
-                    });
-
-                    setItems(prev =>
-                        prev.map(i =>
-                            i.id === item.id
-                                ? { ...i, status: "completed", progress: 100 }
-                                : i
-                        )
-                    );
-                },
-
-                onError: (err) => {
-                    const toastId = toastIds[item.id];
-
-                    if (!navigator.onLine) {
-                        toast.error("Offline", {
-                            id: toastId,
-                            description: "Will retry when network is back",
-                        });
-                        return; // ⛔ DO NOT mark as failed yet
-                    }
-
-                    toast.error(`Upload failed: ${item.file.name}`, {
-                        id: toastId,
-                        description: String(err),
-                    });
-
-
-                    if (err && typeof err === 'object' && 'message' in err && err.message === "UPLOAD_CANCELED") {
-                        return;
-                    }
-                    setItems(prev =>
-                        prev.map(i =>
-                            i.id === item.id
-                                ? { ...i, status: "failed" }
-                                : i
-                        )
-                    );
-                },
-            });
-
-            setItems(prev =>
-                prev.map(i =>
-                    i.id === item.id
-                        ? { ...i, uploadId }
-                        : i
-                )
-            );
-        } catch (error) {
-            console.error('Upload error:', error);
-        }
-    };
-
-    /* ---------- Auto start queue ---------- */
-    useEffect(() => {
-        const uploading = items.filter(i => i.status === "uploading").length;
-        const available = MAX_PARALLEL_FILES - uploading;
-        if (available <= 0) return;
-
-        items
-            .filter(i => i.status === "queued")
-            .slice(0, available)
-            .forEach(startUpload);
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [items]);
-
-    const addFiles = (files: File[]) => {
-        const newItems: UploadUIItem[] = files.map(file => ({
-            id: crypto.randomUUID(),
-            file,
-            progress: 0,
-            status: "queued",
-        }));
-        setItems(prev => [...prev, ...newItems]);
-    };
-
-    useNetworkStatus({
-        onOffline: () => {
-            pauseAll();
-        },
-        onOnline: () => {
-            items
-                .filter(i => i.status === "paused")
-                .forEach(resumeWithBackoff);
-        },
-    });
+        network.isCellular || network.saveData ? 1 : network.effectiveType === "3g" ? 2 : 4;
 
     useEffect(() => {
         uploader.setConcurrency(throttledConcurrency);
     }, [throttledConcurrency]);
 
+    const updateItem = (id: string, patch: Partial<UploadUIItem>) =>
+        setItems((prev) => prev.map((i) => (i.id === id ? { ...i, ...patch } : i)));
 
-    const resumeWithBackoff = (item: UploadUIItem) => {
-        const attempt = (resumeAttempts.current[item.id] ?? 0) + 1;
-        resumeAttempts.current[item.id] = attempt;
+    /* ---------- Load persisted queue ---------- */
+    useEffect(() => {
+        let active = true;
+        loadQueue().then((saved) => {
+            if (!active) return;
+            queueLoaded.current = true;
+            // keep anything the user added while the queue was loading
+            setItems((prev) => [...saved, ...prev]);
+        });
+        return () => {
+            active = false;
+        };
+    }, []);
 
-        const delay = Math.min(2 ** attempt * 1000, 30_000);
+    /* ---------- Persist queue (only after it was loaded, so we never overwrite it with []) ---------- */
+    useEffect(() => {
+        if (queueLoaded.current) saveQueue(items);
+    }, [items]);
 
-        setTimeout(() => {
-            resume(item);
-        }, delay);
-    };
-
-
-    const pause = (item: UploadUIItem) => {
-        if (!item.uploadId) return;
-        console.log("item", item)
-        uploader.pause(item.uploadId);
-        setItems(prev =>
-            prev.map(i => i.id === item.id ? { ...i, status: "paused" } : i)
-        );
-    };
-
-    // const resume = (item: UploadUIItem) => {
-    //     if (!item.uploadId) return;
-    //     uploader.resume(item.uploadId, item.file);
-    //     setItems(prev =>
-    //         prev.map(i => i.id === item.id ? { ...i, status: "uploading" } : i)
-    //     );
-    // };
-
-    const createProgressHandler = (itemId: string) =>
-        (percent: number, uploaded: number, total: number) => {
+    const buildCallbacks = (itemId: string, fileName: string): UploadCallbacks => ({
+        onProgress: (percent, uploaded, total) => {
             const now = Date.now();
-
-            setItems(prev =>
-                prev.map(i => {
+            setItems((prev) =>
+                prev.map((i) => {
                     if (i.id !== itemId) return i;
 
                     const lastBytes = i._lastBytes ?? uploaded;
                     const lastTime = i._lastTime ?? now;
-
-                    const deltaBytes = uploaded - lastBytes;
                     const deltaTime = (now - lastTime) / 1000;
+                    // keep the previous reading if this update came too soon to measure
+                    if (deltaTime > 0 && deltaTime < 0.25 && i.speed) return { ...i, progress: percent };
 
-                    const speed = deltaTime > 0 ? deltaBytes / deltaTime : 0;
+                    const speed = deltaTime > 0 ? (uploaded - lastBytes) / deltaTime : 0;
                     const eta = speed > 0 ? (total - uploaded) / speed : Infinity;
+
+                    const tId = toastIds.current[itemId];
+                    if (tId !== undefined) {
+                        toast.loading(`Uploading ${fileName}`, {
+                            id: tId,
+                            description: `${percent}% • ${formatSpeed(speed)} • ETA ${formatETA(eta)}`,
+                        });
+                    }
 
                     return {
                         ...i,
@@ -286,116 +146,269 @@ export function useUploaderManager() {
                     };
                 })
             );
+        },
+
+        onComplete: (info) => {
+            delete resumeAttempts.current[itemId];
+            const tId = toastIds.current[itemId];
+            delete toastIds.current[itemId];
+
+            if (info.instant) {
+                toast.success(`${fileName} already exists — instant upload!`, {
+                    id: tId,
+                    description: "Skipped the transfer entirely.",
+                    duration: 4000,
+                });
+            } else {
+                toast.success(`Uploaded ${fileName}`, { id: tId, description: undefined, duration: 4000 });
+            }
+
+            updateItem(itemId, { status: "completed", progress: 100, uploadToken: info.uploadToken });
+        },
+
+        onError: (err) => {
+            const tId = toastIds.current[itemId];
+
+            if (!navigator.onLine) {
+                // paused items are picked up again when the network comes back
+                updateItem(itemId, { status: "paused" });
+                toast.error("Offline", {
+                    id: tId,
+                    description: "Will retry when network is back",
+                    duration: 4000,
+                });
+                return;
+            }
+
+            delete toastIds.current[itemId];
+            toast.error(`Upload failed: ${fileName}`, {
+                id: tId,
+                description: errorMessage(err),
+                duration: 4000,
+            });
+            updateItem(itemId, { status: "failed" });
+        },
+    });
+
+    const startUpload = async (item: UploadUIItem) => {
+        const file = item.file;
+        if (!file) {
+            updateItem(item.id, { needsFile: true });
+            return;
+        }
+
+        updateItem(item.id, {
+            status: "hashing",
+            progress: 0,
+            speed: undefined,
+            eta: undefined,
+            _lastBytes: undefined,
+            _lastTime: undefined,
+        });
+
+        const toastId = toast.loading(`Verifying ${file.name}`, {
+            description: "Checking for a duplicate before uploading...",
+        });
+        toastIds.current[item.id] = toastId;
+
+        const callbacks = buildCallbacks(item.id, file.name);
+
+        try {
+            const { uploadId } = await uploader.uploadFile(file, {
+                ...callbacks,
+                onHashProgress: (percent) => {
+                    updateItem(item.id, { progress: percent });
+                    toast.loading(`Verifying ${file.name}`, {
+                        id: toastId,
+                        description: `${percent}% fingerprinted`,
+                    });
+                },
+            });
+
+            // removed by the user while hashing / init was still running
+            if (removedIds.current.has(item.id)) {
+                uploader.cancel(uploadId);
+                return;
+            }
+
+            setItems((prev) =>
+                prev.map((i) =>
+                    i.id === item.id
+                        ? { ...i, uploadId, status: i.status === "hashing" ? "uploading" : i.status, progress: i.status === "hashing" ? 0 : i.progress }
+                        : i
+                )
+            );
+        } catch (error) {
+            if (removedIds.current.has(item.id)) return;
+            callbacks.onError?.(error);
+        }
+    };
+
+    /* ---------- Follow finalization + transcoding of finished uploads ---------- */
+    const needsTracking = (i: UploadUIItem) =>
+        i.status === "completed" && !!i.uploadId && !!i.uploadToken && !i.trackingLost && !i.server?.settled;
+    const trackingCount = items.filter(needsTracking).length;
+
+    useEffect(() => {
+        if (trackingCount === 0) return;
+        const controller = new AbortController();
+
+        const poll = async () => {
+            const targets = itemsRef.current.filter(needsTracking);
+            await Promise.all(
+                targets.map(async (item) => {
+                    try {
+                        const s = await getUploadStatus(item.uploadId!, item.uploadToken!, controller.signal);
+                        const settled = isSettled(s);
+                        const prev = item.server;
+                        updateItem(item.id, {
+                            server: {
+                                state: s.state,
+                                processing: s.processing.state,
+                                processingError: s.processing.error,
+                                settled,
+                            },
+                        });
+                        if (prev?.processing !== "READY" && s.processing.state === "READY") {
+                            toast.success(`${item.fileName} is ready to stream`, { duration: 4000 });
+                        } else if (prev?.processing !== "FAILED" && s.processing.state === "FAILED") {
+                            toast.error(`Transcoding failed: ${item.fileName}`, {
+                                description: s.processing.error ?? undefined,
+                                duration: 6000,
+                            });
+                        }
+                    } catch (err) {
+                        if (controller.signal.aborted) return;
+                        // 404/401/403 will not fix themselves; anything else is retried next tick
+                        if (err instanceof HttpError && [401, 403, 404].includes(err.status)) {
+                            updateItem(item.id, { trackingLost: true });
+                        }
+                    }
+                })
+            );
         };
 
-    const createCompleteHandler = (itemId: string) => () => {
-        setItems(prev =>
-            prev.map(i =>
-                i.id === itemId ? { ...i, status: "completed", progress: 100 } : i
-            )
-        );
-    };
+        poll();
+        const timer = setInterval(poll, STATUS_POLL_MS);
+        return () => {
+            controller.abort();
+            clearInterval(timer);
+        };
+    }, [trackingCount]);
 
-    const createErrorHandler = (itemId: string) => (err: unknown) => {
-        if (err && typeof err === 'object' && 'message' in err && err.message === "UPLOAD_CANCELED") return;
-
-        setItems(prev =>
-            prev.map(i =>
-                i.id === itemId ? { ...i, status: "failed" } : i
-            )
-        );
-    };
-
-    const resume = (item: UploadUIItem) => {
+    const resume = async (item: UploadUIItem) => {
         if (!item.uploadId) return;
+        if (!item.file) {
+            updateItem(item.id, { needsFile: true });
+            return;
+        }
 
-        // 🔥 reset speed tracking
-        setItems(prev =>
-            prev.map(i =>
-                i.id === item.id
-                    ? { ...i, _lastBytes: undefined, _lastTime: undefined }
-                    : i
-            )
-        );
+        updateItem(item.id, { status: "uploading", _lastBytes: undefined, _lastTime: undefined });
 
-        uploader.resume(item.uploadId, item.file, {
-            onProgress: createProgressHandler(item.id),
-            onComplete: createCompleteHandler(item.id),
-            onError: createErrorHandler(item.id),
-        });
+        const tId = toastIds.current[item.id] ?? toast.loading(`Uploading ${item.fileName}`);
+        toastIds.current[item.id] = tId;
+        const callbacks = buildCallbacks(item.id, item.fileName);
 
-        setItems(prev =>
-            prev.map(i =>
-                i.id === item.id ? { ...i, status: "uploading" } : i
-            )
-        );
+        try {
+            await uploader.resume(item.uploadId, item.file, callbacks);
+        } catch (error) {
+            callbacks.onError?.(error);
+        }
     };
 
+    const resumeWithBackoff = (item: UploadUIItem) => {
+        const attempt = (resumeAttempts.current[item.id] ?? 0) + 1;
+        resumeAttempts.current[item.id] = attempt;
+        const delay = Math.min(2 ** attempt * 1000, 30_000);
 
-    // const cancel = (item: UploadUIItem) => {
-    //     if (item.uploadId) uploader.cancel(item.uploadId);
-    //     setItems(prev =>
-    //         prev.map(i => i.id === item.id ? { ...i, status: "canceled", progress: 0 } : i)
-    //     );
-    // };
+        setTimeout(() => {
+            const current = itemsRef.current.find((i) => i.id === item.id);
+            if (current?.status === "paused" && navigator.onLine) resume(current);
+        }, delay);
+    };
+
+    /* ---------- Auto start queue ---------- */
+    useEffect(() => {
+        const active = items.filter((i) => i.status === "uploading" || i.status === "hashing").length;
+        const available = MAX_PARALLEL_FILES - active;
+        if (available <= 0) return;
+
+        items
+            .filter((i) => i.status === "queued" && i.file && !i.needsFile)
+            .slice(0, available)
+            .forEach(startUpload);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [items]);
+
+    const addFiles = (files: File[]) => {
+        const newItems: UploadUIItem[] = files.map((file) => ({
+            id: crypto.randomUUID(),
+            file,
+            fileName: file.name,
+            fileSize: file.size,
+            progress: 0,
+            status: "queued",
+        }));
+        setItems((prev) => [...prev, ...newItems]);
+    };
+
+    const attachFile = (item: UploadUIItem, file: File) => {
+        if (file.name !== item.fileName || file.size !== item.fileSize) {
+            toast.error("That is not the same file", {
+                description: `Expected ${item.fileName}. Pick the original file to resume.`,
+            });
+            return;
+        }
+        updateItem(item.id, { file, needsFile: false });
+    };
+
+    const pause = (item: UploadUIItem) => {
+        if (!item.uploadId) return;
+        uploader.pause(item.uploadId);
+        updateItem(item.id, { status: "paused" });
+    };
+
     const cancel = (item: UploadUIItem) => {
-        if (!item.uploadId) return;
+        removedIds.current.add(item.id);
+        if (item.uploadId) uploader.cancel(item.uploadId);
 
-        uploader.cancel(item.uploadId);
+        const tId = toastIds.current[item.id];
+        if (tId !== undefined) toast.dismiss(tId);
+        delete toastIds.current[item.id];
 
-        // 🔥 REMOVE FROM UI QUEUE
-        setItems(prev =>
-            prev.filter(i => i.id !== item.id)
-        );
-
-        toast.warning("Upload cancelled", {
-            description: item.file.name,
-        });
+        setItems((prev) => prev.filter((i) => i.id !== item.id));
+        toast.warning("Upload cancelled", { description: item.fileName });
     };
 
     const retryAllFailed = () => {
-        items
-            .filter(i => i.status === "failed")
-            .forEach(i => startUpload(i));
-
-        toast.message("Retrying failed uploads", {
-            description: `${items.filter(i => i.status === "failed").length} files`,
-        });
+        const failed = itemsRef.current.filter((i) => i.status === "failed");
+        failed.forEach((i) => startUpload(i));
+        toast.message("Retrying failed uploads", { description: `${failed.length} files` });
     };
 
     const pauseAll = () => {
-        items.forEach((item) => {
-            if (item.status === "uploading" && item.uploadId) {
-                uploader.pause(item.uploadId);
-            }
+        itemsRef.current.forEach((item) => {
+            if (item.status === "uploading" && item.uploadId) uploader.pause(item.uploadId);
         });
-
-        setItems((prev) =>
-            prev.map((i) =>
-                i.status === "uploading" ? { ...i, status: "paused" } : i
-            )
-        );
-
+        setItems((prev) => prev.map((i) => (i.status === "uploading" && i.uploadId ? { ...i, status: "paused" } : i)));
         toast.message("All uploads paused");
     };
 
     const resumeAll = () => {
-        items.forEach((item) => {
-            if (item.status === "paused" && item.uploadId) {
-                uploader.resume(item.uploadId, item.file);
-            }
-        });
-
-        setItems((prev) =>
-            prev.map((i) =>
-                i.status === "paused" ? { ...i, status: "uploading" } : i
-            )
-        );
-
+        itemsRef.current
+            .filter((i) => i.status === "paused" && i.uploadId && i.file && !i.needsFile)
+            .forEach(resume);
         toast.message("All uploads resumed");
     };
 
+    useNetworkStatus({
+        onOffline: pauseAll,
+        onOnline: () => {
+            itemsRef.current
+                .filter((i) => i.status === "paused" && i.uploadId && i.file && !i.needsFile)
+                .forEach(resumeWithBackoff);
+        },
+    });
 
-
-    return { items, setItems, addFiles, startUpload, pause, resume, cancel, retryAllFailed, pauseAll, resumeAll };
+    return { items, setItems, addFiles, attachFile, startUpload, pause, resume, cancel, retryAllFailed, pauseAll, resumeAll };
 }

@@ -13,7 +13,7 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
     <QueryClientProvider client={queryClient}>
       <ThemeProvider>
         <RouterProvider router={router} />
-        <Toaster />
+        <Toaster duration={4000} />
       </ThemeProvider>
     </QueryClientProvider>
   </React.StrictMode>

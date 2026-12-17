@@ -6,7 +6,7 @@ export const rootRoute = createRootRoute({
     component: () => (
         <>
             <MainLayout />
-            <TanStackRouterDevtools position="bottom-right" />
+            {import.meta.env.DEV && <TanStackRouterDevtools position="bottom-right" />}
         </>
     ),
 });

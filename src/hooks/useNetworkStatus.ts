@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
 type NetworkOptions = {
@@ -12,29 +12,27 @@ export function useNetworkStatus(options?: NetworkOptions) {
         typeof navigator !== "undefined" ? navigator.onLine : true
     );
 
+    // Latest options without re-subscribing the window listeners on every render.
+    const optionsRef = useRef(options);
+    useEffect(() => {
+        optionsRef.current = options;
+    });
+
     useEffect(() => {
         const handleOnline = () => {
             setIsOnline(true);
-
-            if (options?.notify !== false) {
-                toast.success("Network online", {
-                    description: "Resuming uploads",
-                });
+            if (optionsRef.current?.notify !== false) {
+                toast.success("Network online", { description: "Resuming uploads" });
             }
-
-            options?.onOnline?.();
+            optionsRef.current?.onOnline?.();
         };
 
         const handleOffline = () => {
             setIsOnline(false);
-
-            if (options?.notify !== false) {
-                toast.error("Network offline", {
-                    description: "Uploads paused",
-                });
+            if (optionsRef.current?.notify !== false) {
+                toast.error("Network offline", { description: "Uploads paused" });
             }
-
-            options?.onOffline?.();
+            optionsRef.current?.onOffline?.();
         };
 
         window.addEventListener("online", handleOnline);
@@ -44,9 +42,7 @@ export function useNetworkStatus(options?: NetworkOptions) {
             window.removeEventListener("online", handleOnline);
             window.removeEventListener("offline", handleOffline);
         };
-    }, [options]);
+    }, []);
 
-    return {
-        isOnline,
-    };
+    return { isOnline };
 }

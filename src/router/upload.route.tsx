@@ -7,8 +7,13 @@ export const uploadRoute = createRoute({
     path: "/upload",
     getParentRoute: () => rootRoute,
     component: () => (
-        <div className="p-6">
-            <h1 className="text-2xl mb-4">Upload File</h1>
+        <div className="mx-auto flex max-w-3xl flex-col gap-6">
+            <div>
+                <h1 className="text-2xl font-semibold tracking-tight">Upload files</h1>
+                <p className="text-sm text-muted-foreground">
+                    Drag in files or browse to start a resumable, chunked upload.
+                </p>
+            </div>
             <AdvancedUploader />
         </div>
     ),

@@ -1,19 +1,53 @@
+import { useState } from "react";
 import { UploadCloud } from "lucide-react";
+import { cn } from "@/lib/utils";
 
 export function UploadDropzone({ onFiles }: { onFiles: (f: File[]) => void }) {
+    const [isDragging, setIsDragging] = useState(false);
+
     return (
         <label
-            onDragOver={(e) => e.preventDefault()}
+            onDragOver={(e) => {
+                e.preventDefault();
+                setIsDragging(true);
+            }}
+            onDragLeave={() => setIsDragging(false)}
             onDrop={(e) => {
                 e.preventDefault();
+                setIsDragging(false);
                 onFiles(Array.from(e.dataTransfer.files));
             }}
-            className="border-2 w-full border-dashed rounded-lg p-8 text-center bg-muted/30 cursor-pointer"
+            className={cn(
+                "flex w-full cursor-pointer flex-col items-center gap-3 rounded-xl border-2 border-dashed px-6 py-12 text-center transition-colors",
+                isDragging
+                    ? "border-primary bg-primary/5"
+                    : "border-border bg-muted/30 hover:border-primary/40 hover:bg-muted/50"
+            )}
         >
-            <UploadCloud className="mx-auto mb-2 h-8 w-8 text-muted-foreground" />
-            <p className="text-sm text-muted-foreground">
-                Drag & drop files here or click to select
-            </p>
+            <div
+                className={cn(
+                    "flex size-12 items-center justify-center rounded-full bg-background shadow-sm ring-1 ring-border transition-transform",
+                    isDragging && "scale-110"
+                )}
+            >
+                <UploadCloud
+                    className={cn(
+                        "size-6 transition-colors",
+                        isDragging ? "text-primary" : "text-muted-foreground"
+                    )}
+                />
+            </div>
+
+            <div className="space-y-1">
+                <p className="text-sm font-medium">
+                    {isDragging ? "Drop files to upload" : "Drag & drop files here"}
+                </p>
+                <p className="text-xs text-muted-foreground">or click to browse from your device</p>
+            </div>
+
+            <span className="text-xs text-muted-foreground">
+                Large files are uploaded in chunks and can be paused &amp; resumed
+            </span>
 
             <input
                 type="file"
@@ -22,6 +56,5 @@ export function UploadDropzone({ onFiles }: { onFiles: (f: File[]) => void }) {
                 onChange={(e) => onFiles(Array.from(e.target.files || []))}
             />
         </label>
-
     );
 }

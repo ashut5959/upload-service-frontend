@@ -1,137 +1,167 @@
-// uploader.ts (updated)
 import type { UploadOptions, UploadCallbacks, UploadState } from "./type";
 import { Storage } from "./storage";
 import { postJson } from "./http";
 import { uploadChunkWithXhr } from "./xhrUploads";
 import { backoff } from "./retry";
+import { hashFile } from "./hash";
 
-type InitResp = {
-    uploadId: string;
-    partSize?: number; // server can suggest part size
-    totalParts?: number;
-};
+type InitResp =
+    | {
+        instantUpload: true;
+        uploadId: string;
+        uploadToken: string;
+        finalKey: string;
+        etag: string;
+    }
+    | {
+        instantUpload: false;
+        uploadId: string;
+        uploadToken?: string;
+        partSize?: number; // server can suggest part size
+        totalParts?: number;
+    };
 
 type PresignResp = {
     url: string;
     expiresIn?: number;
-    // If your backend returns extra headers required for upload, include them:
-    // headers?: Record<string,string>;
 };
-const UPLOAD_PAUSED = "UPLOAD_PAUSED";
 
+type CompleteResp = {
+    status: "staged" | "completed";
+    uploadId: string;
+    finalKey: string;
+    etag: string;
+};
+
+const UPLOAD_TOKEN_HEADER = "X-Upload-Token";
+const tokenHeader = (token: string) => ({ [UPLOAD_TOKEN_HEADER]: token });
+
+const UPLOAD_PAUSED = "UPLOAD_PAUSED";
+const UPLOAD_CANCELED = "UPLOAD_CANCELED";
+
+function isAbortError(err: unknown) {
+    return !!err && typeof err === "object" && "name" in err && err.name === "AbortError";
+}
 
 export class Uploader {
     opts: Required<UploadOptions>;
 
-    // in-memory controllers per uploadId -> AbortController[]
+    // in-flight chunk requests per uploadId
     controllers = new Map<string, AbortController[]>();
 
-    // HARD cancel flag (critical)
     canceledUploads = new Set<string>();
-
-    // HARD pause flag
     pausedUploads = new Set<string>();
 
-    // uploader.ts
+    // uploadId -> runId of the run currently allowed to report back
     private activeRuns = new Map<string, string>();
 
+    // file-level concurrency, tracked per run (not per uploadId) so a stale
+    // run finishing after pause/resume cannot free the slot of the new run
     private maxParallelFiles = 2;
-    private runningFiles = new Set<string>();
+    private runningRuns = new Set<string>();
     private fileQueue: Array<() => void> = [];
-
-
-
 
     constructor(opts?: UploadOptions) {
         this.opts = {
             chunkSize: opts?.chunkSize ?? 5 * 1024 * 1024,
             concurrency: opts?.concurrency ?? 4,
             maxRetries: opts?.maxRetries ?? 5,
-            apiBase: opts?.apiBase ?? (typeof window !== "undefined" ? "" : ""),
+            apiBase: opts?.apiBase ?? "",
             storageKeyPrefix: opts?.storageKeyPrefix ?? "uploadsdk",
+            initFields: opts?.initFields ?? {},
         };
     }
 
-    // inside uploader.ts
     setConcurrency(n: number) {
         this.opts.concurrency = n;
     }
 
     private schedule(run: () => void) {
-        if (this.runningFiles.size < this.maxParallelFiles) {
+        if (this.runningRuns.size < this.maxParallelFiles) {
             run();
         } else {
             this.fileQueue.push(run);
         }
     }
 
-    private release(uploadId: string) {
-        this.runningFiles.delete(uploadId);
-
+    // Idempotent: only the first release of a given run frees a slot.
+    private release(runId: string) {
+        if (!this.runningRuns.delete(runId)) return;
         const next = this.fileQueue.shift();
         if (next) next();
     }
 
+    private stopRun(uploadId: string) {
+        const runId = this.activeRuns.get(uploadId);
+        this.activeRuns.delete(uploadId);
+
+        this.controllers.get(uploadId)?.forEach((c) => c.abort());
+        this.controllers.delete(uploadId);
+
+        if (runId) this.release(runId);
+    }
 
     // Public: upload file
     async uploadFile(file: File, callbacks?: UploadCallbacks) {
         const totalSize = file.size;
         const providedChunkSize = this.opts.chunkSize;
 
-        // Step A: request backend to init upload and get metadata (no presigned URLs)
+        // Fingerprint the file off the main thread before touching the network,
+        // so the server can tell us whether this content already exists.
+        const contentHash = await hashFile(file, (percent) => callbacks?.onHashProgress?.(percent));
+
         const initResp = await postJson<InitResp>(this.fullUrl("/uploads/init"), {
+            ...this.opts.initFields,
             filename: file.name,
             contentType: file.type || "application/octet-stream",
             size: totalSize,
             chunkSize: providedChunkSize,
-            uploadedById: "1234567",
-            uploadedByType: "user",
-            tenantId: "1234567",
-            metadata: {
-                purpose: "tutorial_video",
-            },
+            contentHash,
         });
 
         const uploadId = initResp.uploadId;
+
+        if (initResp.instantUpload) {
+            Storage.remove(this.opts.storageKeyPrefix, uploadId);
+            callbacks?.onComplete?.({
+                uploadId,
+                uploadToken: initResp.uploadToken,
+                url: initResp.finalKey,
+                instant: true,
+            });
+            return { uploadId, uploadToken: initResp.uploadToken };
+        }
+
         const partSize = initResp.partSize ?? providedChunkSize;
         const totalParts = initResp.totalParts ?? Math.max(1, Math.ceil(totalSize / partSize));
 
-        // Create or load persisted state
+        if (!initResp.uploadToken) throw new Error("Server did not return an upload token");
+
         const existing = Storage.load(this.opts.storageKeyPrefix, uploadId);
         const state: UploadState = existing ?? {
             uploadId,
+            uploadToken: initResp.uploadToken,
             fileName: file.name,
             fileSize: totalSize,
             chunkSize: partSize,
             totalParts,
+            contentHash,
             uploadedParts: {},
             status: "queued",
         };
 
-        // persist initial state
         Storage.save(this.opts.storageKeyPrefix, uploadId, state);
 
-        // // Start upload orchestration
-        // 🔥 IMPORTANT: start upload asynchronously (do NOT await)
-        this.startRun(uploadId, file, state, callbacks)
+        // Start the transfer in the background; callers get the id right away.
+        this.startRun(uploadId, file, state, callbacks);
 
-        // ✅ RETURN IMMEDIATELY
-        return { uploadId };
+        return { uploadId, uploadToken: state.uploadToken };
     }
 
-    // pause a running upload (sets status and aborts in-flight chunks)
+    // pause a running upload (aborts in-flight chunks, keeps persisted state)
     pause(uploadId: string) {
-
-        console.log("uploadId", uploadId)
-        // 🔥 mark paused
         this.pausedUploads.add(uploadId);
-        this.activeRuns.delete(uploadId);
-
-        // abort ALL in-flight requests
-        const controllers = this.controllers.get(uploadId);
-        controllers?.forEach(c => c.abort());
-        this.controllers.delete(uploadId);
-        this.release(uploadId); // 🔥 free slot
+        this.stopRun(uploadId);
 
         const st = Storage.load(this.opts.storageKeyPrefix, uploadId);
         if (st) {
@@ -140,266 +170,214 @@ export class Uploader {
         }
     }
 
-    // cancel: abort + remove persisted state and tell backend to abort (optional)
+    // cancel: abort, drop persisted state and tell the backend to abort
     async cancel(uploadId: string) {
-        // 🔴 HARD STOP
         this.canceledUploads.add(uploadId);
-        this.activeRuns.delete(uploadId);
-
-        const ctrls = this.controllers.get(uploadId);
-        ctrls?.forEach(c => c.abort());
-        this.controllers.delete(uploadId);
-
-        this.release(uploadId); // 🔥 free slot
+        this.stopRun(uploadId);
+        const st = Storage.load(this.opts.storageKeyPrefix, uploadId);
         Storage.remove(this.opts.storageKeyPrefix, uploadId);
+        if (!st?.uploadToken) return; // nothing we're allowed to cancel server-side
 
         try {
             await fetch(this.fullUrl(`/uploads/${uploadId}`), {
                 method: "DELETE",
+                credentials: "include",
+                headers: tokenHeader(st.uploadToken),
             });
-        } catch {
-            // ignore
-            // this.canceledUploads.delete(uploadId);
-            // Storage.remove(this.opts.storageKeyPrefix, uploadId);
-            console.log("Failed to cancel upload on server");
+        } catch (e) {
+            console.warn("Failed to cancel upload on server", e);
         }
     }
 
     // resume: loads stored state and continues uploading missing parts
     async resume(uploadId: string, file: File, callbacks?: UploadCallbacks) {
-        // 🔥 unpause
-        this.pausedUploads.delete(uploadId);
         const st = Storage.load(this.opts.storageKeyPrefix, uploadId);
         if (!st) throw new Error("No saved upload state for id: " + uploadId);
+        if (st.fileSize !== file.size || st.fileName !== file.name) {
+            throw new Error("The attached file does not match the original upload");
+        }
 
-        await postJson(this.fullUrl("/uploads/init"), { uploadId });
+        this.pausedUploads.delete(uploadId);
+
+        if (!st.uploadToken) throw new Error("Saved upload has no token; start the upload again");
+        await postJson(this.fullUrl("/uploads/init"), { uploadId }, tokenHeader(st.uploadToken));
 
         this.startRun(uploadId, file, st, callbacks);
-        // Storage.remove(this.opts.storageKeyPrefix, uploadId);
     }
 
-    private startRun(
-        uploadId: string,
-        file: File,
-        state: UploadState,
-        callbacks?: UploadCallbacks
-    ) {
+    private startRun(uploadId: string, file: File, state: UploadState, callbacks?: UploadCallbacks) {
         const runId = crypto.randomUUID();
         this.activeRuns.set(uploadId, runId);
 
         const execute = () => {
-            this.runningFiles.add(uploadId);
+            this.runningRuns.add(runId);
 
             this._uploadWithState(file, state, runId, callbacks)
-                .then(() => {
-                    if (this.activeRuns.get(uploadId) !== runId) return;
-
-                    callbacks?.onComplete?.({ uploadId });
+                .then((finished) => {
+                    if (!finished || this.activeRuns.get(uploadId) !== runId) return;
+                    this.activeRuns.delete(uploadId);
+                    callbacks?.onComplete?.({ uploadId, uploadToken: state.uploadToken });
                     Storage.remove(this.opts.storageKeyPrefix, uploadId);
                 })
                 .catch((err) => {
                     if (this.activeRuns.get(uploadId) !== runId) return;
-                    if (err?.message === "UPLOAD_CANCELED") return;
-
+                    if (err?.message === UPLOAD_CANCELED || err?.message === UPLOAD_PAUSED) return;
+                    this.activeRuns.delete(uploadId);
                     callbacks?.onError?.(err);
                 })
                 .finally(() => {
-                    this.release(uploadId); // 🔥 IMPORTANT
+                    this.release(runId);
                 });
         };
 
-        this.schedule(execute); // 🔥 RESPECT GLOBAL CONCURRENCY
+        this.schedule(execute);
     }
 
-    // INTERNAL: orchestrate uploads based on state + per-part presign requests
-    private async _uploadWithState(file: File, state: UploadState, runId: string, callbacks?: UploadCallbacks) {
-        if (this.activeRuns.get(state.uploadId) !== runId) return;
-        if (this.canceledUploads.has(state.uploadId)) {
-            throw new Error("UPLOAD_CANCELED");
+    private assertRunnable(uploadId: string, runId: string) {
+        if (this.canceledUploads.has(uploadId)) throw new Error(UPLOAD_CANCELED);
+        if (this.pausedUploads.has(uploadId) || this.activeRuns.get(uploadId) !== runId) {
+            throw new Error(UPLOAD_PAUSED);
         }
+    }
 
-        if (this.pausedUploads.has(state.uploadId)) {
-            throw new Error(UPLOAD_PAUSED); // ⛔ do NOT start workers
-        }
-        if (this.canceledUploads.has(state.uploadId)) {
-            throw new Error("UPLOAD_CANCELED");
-        }
+    // Returns true only when the upload was completed on the server by this run.
+    private async _uploadWithState(
+        file: File,
+        state: UploadState,
+        runId: string,
+        callbacks?: UploadCallbacks
+    ): Promise<boolean> {
+        const uploadId = state.uploadId;
+        this.assertRunnable(uploadId, runId);
+
         const partSize = state.chunkSize;
         const totalParts = state.totalParts;
         state.status = "uploading";
-        Storage.save(this.opts.storageKeyPrefix, state.uploadId, state);
+        Storage.save(this.opts.storageKeyPrefix, uploadId, state);
 
-        // pre-slice blobs once
         const blobs: Blob[] = [];
         for (let i = 0; i < totalParts; i++) {
             const start = i * partSize;
-            const end = Math.min(start + partSize, file.size);
-            blobs.push(file.slice(start, end));
+            blobs.push(file.slice(start, Math.min(start + partSize, file.size)));
         }
 
-        // create queue of indices to upload (skip already uploaded)
+        const isDone = (i: number) => typeof state.uploadedParts[i] === "string" && state.uploadedParts[i].length > 0;
+
         const queue: number[] = [];
         for (let i = 0; i < totalParts; i++) {
-            if (typeof state.uploadedParts[i] === "string" && state.uploadedParts[i].length > 0) {
-                continue; // already uploaded
-            }
-            queue.push(i);
+            if (!isDone(i)) queue.push(i);
         }
 
-        // if queue empty, call complete immediately
-        if (queue.length === 0) {
-            await this._completeUploadOnServer(state);
-            state.status = "completed";
-            Storage.save(this.opts.storageKeyPrefix, state.uploadId, state);
-            return;
-        }
-
-        // concurrency worker pool
-        const concurrency = Math.max(1, Math.min(this.opts.concurrency, queue.length));
-        const inFlightControllers: AbortController[] = [];
-        this.controllers.set(state.uploadId, inFlightControllers);
-
+        // Byte-accurate progress: finished parts at their real size plus bytes of parts in flight.
+        const inFlightBytes = new Map<number, number>();
         let lastReportedPercent = -1;
-
-        // worker function
-        const uploadIndex = async (index: number) => {
-            let attempt = 0;
-            while (attempt < this.opts.maxRetries) {
-                if (this.canceledUploads.has(state.uploadId)) {
-                    throw new Error("UPLOAD_CANCELED");
-                }
-
-                if (this.pausedUploads.has(state.uploadId)) {
-                    throw new Error(UPLOAD_PAUSED); // ⛔ stop this worker
-                }
-                if (this.canceledUploads.has(state.uploadId)) {
-                    throw new Error("UPLOAD_CANCELED");
-                }
-                attempt++;
-                const controller = new AbortController();
-                inFlightControllers.push(controller);
-                try {
-                    // -------------- NEW: request presigned URL for this part ----------------
-                    const presignResp = await postJson<PresignResp>(
-                        this.fullUrl(`/uploads/${state.uploadId}/presign-part`),
-                        { partNumber: index + 1 } // server expects 1-based PartNumber
-                    );
-                    const uploadUrl = presignResp.url;
-                    // optional: if server returns headers required for PUT, capture them
-                    // const extraHeaders = presignResp.headers || {};
-                    // -----------------------------------------------------------------------
-
-                    // per-part progress callback maps to onPartProgress
-                    const { etag } = await uploadChunkWithXhr(
-                        uploadUrl,
-                        blobs[index],
-                        controller.signal,
-                        (p) => {
-                            callbacks?.onPartProgress?.(index, p);
-                            // compute coarse file-level progress including progress p for this part
-                            const already = Object.keys(state.uploadedParts).length * partSize;
-                            const currentPartBytes = Math.round((p / 100) * blobs[index].size);
-                            const bytes = Math.min(file.size, already + currentPartBytes);
-                            const percent = Math.round((bytes / file.size) * 100);
-                            if (percent !== lastReportedPercent) {
-                                lastReportedPercent = percent;
-                                callbacks?.onProgress?.(percent, bytes, file.size);
-                            }
-                        }
-                    );
-
-                    // success: remove controller from array
-                    const idx = inFlightControllers.indexOf(controller);
-                    if (idx >= 0) inFlightControllers.splice(idx, 1);
-
-                    // save ETag in state (use index as 0-based; server expects 1-based PartNumber later)
-                    state.uploadedParts[index] = etag ?? "";
-                    Storage.save(this.opts.storageKeyPrefix, state.uploadId, state);
-
-                    // inform backend about part completion (optional per your backend design)
-                    try {
-                        await postJson(this.fullUrl(`/uploads/${state.uploadId}/part-complete`), {
-                            PartNumber: index + 1,
-                            ETag: etag,
-                        });
-                    } catch (e) {
-                        // do not fail entire upload if part-complete fails; server may accept at finalization
-                        console.warn("part-complete notify failed", e);
-                    }
-
-                    // update overall progress event
-                    const uploadedPartsCount = Object.keys(state.uploadedParts).length;
-                    const uploadedBytes = Math.min(file.size, uploadedPartsCount * partSize);
-                    const overallPercent = Math.round((uploadedBytes / file.size) * 100);
-                    callbacks?.onProgress?.(overallPercent, uploadedBytes, file.size);
-
-                    return; // part uploaded
-                } catch (err: unknown) {
-                    // if abort then bubble up to caller so that pause/cancel can be respected
-                    // if (err?.name === "AbortError" || err?.name === "DOMException") {
-                    //     state.status = "paused";
-                    //     Storage.save(this.opts.storageKeyPrefix, state.uploadId, state);
-                    //     throw err;
-                    // }
-                    // 🟡 PAUSE → swallow abort
-                    if (
-                        (err && typeof err === 'object' && 'name' in err && (err.name === "AbortError" || err.name === "DOMException")) ||
-                        this.pausedUploads.has(state.uploadId)
-                    ) {
-                        state.status = "paused";
-                        Storage.save(this.opts.storageKeyPrefix, state.uploadId, state);
-                        return; // ✅ STOP worker quietly
-                    }
-                    // otherwise retry with backoff
-                    if (attempt < this.opts.maxRetries) {
-                        await backoff(attempt);
-                        continue;
-                    }
-
-                    // 🔴 real failure
-                    state.status = "failed";
-                    Storage.save(this.opts.storageKeyPrefix, state.uploadId, state);
-                    throw err;
-                }
+        const reportProgress = () => {
+            let bytes = 0;
+            for (let i = 0; i < totalParts; i++) if (isDone(i)) bytes += blobs[i].size;
+            inFlightBytes.forEach((b) => (bytes += b));
+            bytes = Math.min(file.size, bytes);
+            const percent = file.size > 0 ? Math.round((bytes / file.size) * 100) : 100;
+            if (percent !== lastReportedPercent) {
+                lastReportedPercent = percent;
+                callbacks?.onProgress?.(percent, bytes, file.size);
             }
         };
 
-        // start workers
-        const workers: Promise<void>[] = [];
-        for (let w = 0; w < concurrency; w++) {
-            const worker = (async () => {
-                while (queue.length > 0) {
-                    if (this.activeRuns.get(state.uploadId) !== runId) return;
-                    if (this.canceledUploads.has(state.uploadId)) {
-                        throw new Error("UPLOAD_CANCELED");
-                    }
+        if (queue.length > 0) {
+            const concurrency = Math.max(1, Math.min(this.opts.concurrency, queue.length));
+            const inFlightControllers: AbortController[] = [];
+            this.controllers.set(uploadId, inFlightControllers);
 
-                    if (this.pausedUploads.has(state.uploadId)) {
-                        throw new Error(UPLOAD_PAUSED); // ⛔ stop worker immediately
+            const uploadIndex = async (index: number) => {
+                for (let attempt = 1; attempt <= this.opts.maxRetries; attempt++) {
+                    this.assertRunnable(uploadId, runId);
+
+                    const controller = new AbortController();
+                    inFlightControllers.push(controller);
+                    try {
+                        const presignResp = await postJson<PresignResp>(
+                            this.fullUrl(`/uploads/${uploadId}/presign-part`),
+                            { partNumber: index + 1 }, // server expects 1-based PartNumber
+                            tokenHeader(state.uploadToken)
+                        );
+
+                        const { etag } = await uploadChunkWithXhr(presignResp.url, blobs[index], controller.signal, (p) => {
+                            callbacks?.onPartProgress?.(index, p);
+                            inFlightBytes.set(index, Math.round((p / 100) * blobs[index].size));
+                            reportProgress();
+                        });
+
+                        inFlightBytes.delete(index);
+                        state.uploadedParts[index] = etag;
+                        Storage.save(this.opts.storageKeyPrefix, uploadId, state);
+                        reportProgress();
+
+                        try {
+                            await postJson(
+                                this.fullUrl(`/uploads/${uploadId}/part-complete`),
+                                { PartNumber: index + 1, ETag: etag },
+                                tokenHeader(state.uploadToken)
+                            );
+                        } catch (e) {
+                            // not fatal: the server receives the full parts list at completion
+                            console.warn("part-complete notify failed", e);
+                        }
+                        return;
+                    } catch (err: unknown) {
+                        inFlightBytes.delete(index);
+
+                        // Aborted by pause/cancel: stop this worker; the caller decides what happened.
+                        if (isAbortError(err) || this.pausedUploads.has(uploadId) || this.canceledUploads.has(uploadId)) {
+                            this.assertRunnable(uploadId, runId);
+                            throw err;
+                        }
+
+                        if (attempt < this.opts.maxRetries) {
+                            await backoff(attempt);
+                            continue;
+                        }
+
+                        state.status = "failed";
+                        Storage.save(this.opts.storageKeyPrefix, uploadId, state);
+                        throw err;
+                    } finally {
+                        const idx = inFlightControllers.indexOf(controller);
+                        if (idx >= 0) inFlightControllers.splice(idx, 1);
                     }
-                    if (this.canceledUploads.has(state.uploadId)) {
-                        throw new Error("UPLOAD_CANCELED");
-                    }
-                    const idx = queue.shift();
-                    if (idx === undefined) break;
-                    await uploadIndex(idx);
                 }
-            })();
-            workers.push(worker);
+            };
+
+            const workers: Promise<void>[] = [];
+            for (let w = 0; w < concurrency; w++) {
+                workers.push(
+                    (async () => {
+                        while (queue.length > 0) {
+                            this.assertRunnable(uploadId, runId);
+                            const idx = queue.shift();
+                            if (idx === undefined) break;
+                            await uploadIndex(idx);
+                        }
+                    })()
+                );
+            }
+
+            try {
+                await Promise.all(workers);
+            } catch (err) {
+                // one worker failed for real: stop the siblings before reporting
+                inFlightControllers.forEach((c) => c.abort());
+                throw err;
+            } finally {
+                if (this.controllers.get(uploadId) === inFlightControllers) this.controllers.delete(uploadId);
+            }
         }
 
-        // await workers
-        await Promise.all(workers);
-        this.controllers.delete(state.uploadId);
-        if (this.canceledUploads.has(state.uploadId)) return;
-        if (this.pausedUploads.has(state.uploadId)) return;
-        // ❌ DO NOT COMPLETE IF CANCELED
-        if (this.canceledUploads.has(state.uploadId)) return;
-        if (this.activeRuns.get(state.uploadId) !== runId) return;
-        // final step: call complete api with parts list
+        this.assertRunnable(uploadId, runId);
+
         await this._completeUploadOnServer(state);
         state.status = "completed";
-        Storage.save(this.opts.storageKeyPrefix, state.uploadId, state);
+        Storage.save(this.opts.storageKeyPrefix, uploadId, state);
+        return true;
     }
 
     private async _completeUploadOnServer(state: UploadState) {
@@ -408,7 +386,14 @@ export class Uploader {
             .map((k) => ({ PartNumber: Number(k) + 1, ETag: state.uploadedParts[Number(k)] }))
             .sort((a, b) => a.PartNumber - b.PartNumber);
 
-        await postJson(this.fullUrl(`/uploads/${state.uploadId}/complete`), { parts });
+        // "staged" is the normal outcome here: the transfer is done, and server-side
+        // validation/promotion to permanent storage happens asynchronously. The UI
+        // follows that (and video transcoding) by polling GET /uploads/:id.
+        await postJson<CompleteResp>(
+            this.fullUrl(`/uploads/${state.uploadId}/complete`),
+            { parts },
+            tokenHeader(state.uploadToken)
+        );
     }
 
     private fullUrl(path: string) {
