@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type FocusEvent, type PointerEvent } from "react";
 import { Link } from "@tanstack/react-router";
-import { Film, Volume2, VolumeX } from "lucide-react";
+import { Film, Link2, Lock, Volume2, VolumeX } from "lucide-react";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { useHls } from "@/hooks/useHls";
 import { cn } from "@/lib/utils";
 import { formatClock, formatTimeAgo } from "@/lib/format";
+import { useWatchEntry } from "@/lib/watchHistory";
 import { videoHlsUrl, type Video } from "@/services/video.api";
 import { previewStore, useIsPreviewActive, usePreviewMuted } from "./previewStore";
 
@@ -85,8 +86,19 @@ function HoverPreview({ video }: { video: Video }) {
     );
 }
 
+// Red bar along the bottom of the thumbnail: how much of it this browser has watched.
+function WatchedBar({ fraction }: { fraction: number }) {
+    return (
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-1 bg-white/40">
+            <div className="h-full bg-red-600" style={{ width: `${Math.min(100, Math.max(2, fraction * 100))}%` }} />
+        </div>
+    );
+}
+
 export function VideoCard({ video, variant = "grid" }: { video: Video; variant?: "grid" | "compact" }) {
     const active = useIsPreviewActive(video.videoId);
+    const watched = useWatchEntry(video.videoId);
+    const watchedFraction = watched ? (watched.finished ? 1 : watched.position / watched.duration) : 0;
     const muted = usePreviewMuted();
     const timer = useRef<number | undefined>(undefined);
     const compact = variant === "compact";
@@ -94,7 +106,8 @@ export function VideoCard({ video, variant = "grid" }: { video: Video; variant?:
     useEffect(() => () => window.clearTimeout(timer.current), []);
 
     const startSoon = () => {
-        if (prefersReducedMotion()) return;
+        // A private video's stream needs the owner's token, which the card doesn't carry.
+        if (prefersReducedMotion() || video.visibility === "private") return;
         window.clearTimeout(timer.current);
         timer.current = window.setTimeout(() => previewStore.start(video.videoId), HOVER_DELAY_MS);
     };
@@ -147,7 +160,18 @@ export function VideoCard({ video, variant = "grid" }: { video: Video; variant?:
                             <Film className="size-8" />
                         </div>
                     )}
-                    {!active && video.durationSec !== null && <DurationBadge seconds={video.durationSec} />}
+                    {!active && video.durationSec !== null && (
+                        <DurationBadge seconds={video.durationSec} className={cn(watched && "bottom-2.5")} />
+                    )}
+                    {!active && watched && <WatchedBar fraction={watchedFraction} />}
+                    {video.visibility !== "public" && (
+                        <span
+                            className="pointer-events-none absolute left-1.5 top-1.5 flex items-center gap-1 rounded bg-black/75 px-1.5 py-0.5 text-[11px] font-medium text-white"
+                        >
+                            {video.visibility === "private" ? <Lock className="size-3" /> : <Link2 className="size-3" />}
+                            {video.visibility === "private" ? "Private" : "Unlisted"}
+                        </span>
+                    )}
                     {active && <HoverPreview video={video} />}
                 </Link>
 

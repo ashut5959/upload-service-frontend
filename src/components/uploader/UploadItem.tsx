@@ -16,6 +16,7 @@ import {
     Loader2,
     Pause,
     PauseCircle,
+    Pencil,
     Play,
     PlayCircle,
     RotateCcw,
@@ -31,6 +32,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { cn } from "@/lib/utils";
 import { formatBytes, formatDuration } from "@/lib/format";
 import type { UploadUIItem } from "./useUploaderManager";
+import { VideoDetailsDialog } from "../videos/VideoDetailsDialog";
 
 type BadgeVariant = "secondary" | "info" | "warning" | "success" | "destructive";
 type ProgressVariant = "default" | "success" | "warning" | "destructive";
@@ -164,6 +166,10 @@ export function UploadItem({
     // The URL is signed and can expire before the next status refresh.
     const [posterFailed, setPosterFailed] = useState<string | null>(null);
     const poster = item.server?.posterUrl && posterFailed !== item.server.posterUrl ? item.server.posterUrl : null;
+    // Title, description and visibility: editable once the server has the file.
+    const canEditDetails =
+        !!item.uploadId && !!item.uploadToken && !item.trackingLost && item.server?.state === "COMPLETED";
+    const [editing, setEditing] = useState(false);
 
     return (
         <div className="flex flex-col gap-3 rounded-xl border bg-card p-4 shadow-sm transition-shadow hover:shadow-md">
@@ -212,6 +218,7 @@ export function UploadItem({
 
                 <div className="flex shrink-0 items-center gap-1">
                     {canPlay && <ActionButton label="Play video" icon={PlayCircle} onClick={onPlay} />}
+                    {canEditDetails && <ActionButton label="Edit details" icon={Pencil} onClick={() => setEditing(true)} />}
                     {item.status === "queued" && !item.needsFile && <ActionButton label="Start now" icon={Play} onClick={onStart} />}
                     {item.status === "uploading" && <ActionButton label="Pause" icon={Pause} onClick={onPause} />}
                     {item.status === "paused" && !item.needsFile && (
@@ -306,6 +313,14 @@ export function UploadItem({
                         <span className="font-medium tabular-nums">{item.server.progress ?? 0}%</span>
                     </div>
                 </div>
+            )}
+            {canEditDetails && (
+                <VideoDetailsDialog
+                    uploadId={item.uploadId!}
+                    token={item.uploadToken!}
+                    open={editing}
+                    onOpenChange={setEditing}
+                />
             )}
         </div>
     );

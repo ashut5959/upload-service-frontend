@@ -23,6 +23,9 @@ export interface UploadStatus {
     uploadId: string;
     state: ServerUploadState;
     filename: string;
+    title: string | null; // null: not set, the filename is shown
+    description: string | null;
+    visibility: "public" | "unlisted" | "private";
     contentType: string | null;
     size: number;
     processing: {

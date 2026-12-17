@@ -1,6 +1,21 @@
 import { useEffect, useRef } from "react";
-import { useInfiniteQuery } from "@tanstack/react-query";
-import { listVideos } from "@/services/video.api";
+import { queryOptions, useInfiniteQuery } from "@tanstack/react-query";
+import { getOwnedToken } from "@/lib/ownedUploads";
+import { HttpError } from "@/services/upload.api";
+import { getVideo, listVideos } from "@/services/video.api";
+
+// One video, plus the owner's token when this browser uploaded it (that token
+// opens private videos and editing). Shared by the watch page and Continue watching.
+export const videoQuery = (videoId: string) =>
+    queryOptions({
+        queryKey: ["videos", "one", videoId],
+        queryFn: async ({ signal }) => {
+            const token = await getOwnedToken(videoId);
+            return { video: await getVideo(videoId, token, signal), token };
+        },
+        retry: (count, err) => !(err instanceof HttpError && err.status === 404) && count < 2,
+        staleTime: 5 * 60 * 1000,
+    });
 
 export function useVideoFeed() {
     return useInfiniteQuery({
