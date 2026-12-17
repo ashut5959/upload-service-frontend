@@ -5,7 +5,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { cn } from "@/lib/utils";
 import { API_BASE, UPLOAD_TOKEN_HEADER, hlsMasterUrl } from "@/services/upload.api";
 
-export type PlayableVideo = { uploadId: string; uploadToken: string; fileName: string };
+export type PlayableVideo = { uploadId: string; uploadToken: string; fileName: string; posterUrl?: string | null };
 
 type Quality = { index: number; label: string };
 
@@ -100,7 +100,7 @@ function HlsPlayer({ video }: { video: PlayableVideo }) {
     return (
         <div className="flex flex-col gap-3">
             <div className="relative aspect-video overflow-hidden rounded-lg bg-black">
-                <video ref={videoRef} controls playsInline className="size-full" />
+                <video ref={videoRef} controls playsInline poster={video.posterUrl ?? undefined} className="size-full" />
                 {loading && !error && (
                     <div className="absolute inset-0 flex items-center justify-center text-white/80">
                         <Loader2 className="size-8 animate-spin" />

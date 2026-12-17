@@ -452,7 +452,12 @@ function TranscodingSection({ report, error }: { report?: TranscodingReport; err
                                                 <td className="px-3 py-2 tabular-nums text-muted-foreground">
                                                     {running ? <Loader2 className="size-3.5 animate-spin" aria-label="running" /> : v.position}
                                                 </td>
-                                                <td className="max-w-64 truncate px-3 py-2" title={v.filename}>{v.filename}</td>
+                                                <td className="max-w-64 px-3 py-2">
+                                                    <div className="flex items-center gap-2">
+                                                        <Thumb url={v.posterUrl} />
+                                                        <span className="truncate" title={v.filename}>{v.filename}</span>
+                                                    </div>
+                                                </td>
                                                 <td className="px-3 py-2">
                                                     <Badge variant={PROCESSING_META[b].badge}>{PROCESSING_META[b].label}</Badge>
                                                 </td>
@@ -507,6 +512,7 @@ function TranscodingSection({ report, error }: { report?: TranscodingReport; err
                                 return (
                                     <li key={v.uploadId} className="flex items-center gap-2 px-3 py-2" title={v.processingError ?? undefined}>
                                         <Icon className={cn("size-4 shrink-0", ok ? "text-[#0aac23]" : "text-[#dc3c3d]")} aria-label={ok ? "Ready" : "Failed"} />
+                                        <Thumb url={v.posterUrl} />
                                         <span className="min-w-0 flex-1 truncate" title={v.filename}>{v.filename}</span>
                                         <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{elapsed(v.since)} ago</span>
                                     </li>
@@ -517,5 +523,18 @@ function TranscodingSection({ report, error }: { report?: TranscodingReport; err
                 </div>
             </div>
         </section>
+    );
+}
+
+// 16:9 poster thumbnail; an empty tile keeps rows aligned when there is none.
+function Thumb({ url }: { url: string | null }) {
+    // remembers which URL failed, so a freshly signed one is tried again
+    const [failedUrl, setFailedUrl] = useState<string | null>(null);
+    return (
+        <span className="h-6 w-[43px] shrink-0 overflow-hidden rounded bg-muted">
+            {url && url !== failedUrl && (
+                <img src={url} alt="" loading="lazy" className="size-full object-cover" onError={() => setFailedUrl(url)} />
+            )}
+        </span>
     );
 }

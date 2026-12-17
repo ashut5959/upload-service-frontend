@@ -32,6 +32,7 @@ export interface UploadStatus {
         progress: number | null; // 0–100
         stage: TranscodeStage | null;
         etaSec: number | null;
+        posterUrl: string | null; // presigned JPEG, expires after a few hours
         hlsPlaylist: string | null;
     };
 }

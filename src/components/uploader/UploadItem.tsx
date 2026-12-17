@@ -1,4 +1,4 @@
-import type { ComponentType } from "react";
+import { useState, type ComponentType } from "react";
 import {
     AlertCircle,
     AlertTriangle,
@@ -159,14 +159,40 @@ export function UploadItem({
     const canPlay = item.server?.processing === "READY" && !item.trackingLost;
     const visual = getFileVisual(item.fileName);
     const StatusIcon = status.icon;
+    // The URL is signed and can expire before the next status refresh.
+    const [posterFailed, setPosterFailed] = useState<string | null>(null);
+    const poster = item.server?.posterUrl && posterFailed !== item.server.posterUrl ? item.server.posterUrl : null;
 
     return (
         <div className="flex flex-col gap-3 rounded-xl border bg-card p-4 shadow-sm transition-shadow hover:shadow-md">
             <div className="flex items-start justify-between gap-3">
                 <div className="flex min-w-0 items-center gap-3">
-                    <div className={cn("flex size-10 shrink-0 items-center justify-center rounded-lg", visual.className)}>
-                        <visual.icon className="size-5" />
-                    </div>
+                    {poster ? (
+                        <button
+                            type="button"
+                            onClick={canPlay ? onPlay : undefined}
+                            disabled={!canPlay}
+                            aria-label={canPlay ? `Play ${item.fileName}` : undefined}
+                            className="group relative h-10 w-[72px] shrink-0 overflow-hidden rounded-lg bg-muted disabled:cursor-default"
+                        >
+                            <img
+                                src={poster}
+                                alt=""
+                                loading="lazy"
+                                className="size-full object-cover"
+                                onError={() => setPosterFailed(poster)}
+                            />
+                            {canPlay && (
+                                <span className="absolute inset-0 flex items-center justify-center bg-black/30 opacity-0 transition-opacity group-hover:opacity-100">
+                                    <Play className="size-4 fill-white text-white" />
+                                </span>
+                            )}
+                        </button>
+                    ) : (
+                        <div className={cn("flex size-10 shrink-0 items-center justify-center rounded-lg", visual.className)}>
+                            <visual.icon className="size-5" />
+                        </div>
+                    )}
 
                     <div className="min-w-0">
                         <div className="truncate text-sm font-medium" title={item.fileName}>

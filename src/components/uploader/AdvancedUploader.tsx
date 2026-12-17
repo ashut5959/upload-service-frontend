@@ -106,7 +106,12 @@ export default function AdvancedUploader() {
                             onPlay={() =>
                                 item.uploadId &&
                                 item.uploadToken &&
-                                setPlaying({ uploadId: item.uploadId, uploadToken: item.uploadToken, fileName: item.fileName })
+                                setPlaying({
+                                    uploadId: item.uploadId,
+                                    uploadToken: item.uploadToken,
+                                    fileName: item.fileName,
+                                    posterUrl: item.server?.posterUrl,
+                                })
                             }
                         />
                     ))}

@@ -38,6 +38,7 @@ export type UploadUIItem = {
         progress: number | null;
         stage: TranscodeStage | null;
         etaSec: number | null;
+        posterUrl: string | null;
         settled: boolean;
     };
     // the server stopped answering for this upload (deleted, token rejected)
@@ -279,6 +280,7 @@ export function useUploaderManager() {
                                 progress: s.processing.progress,
                                 stage: s.processing.stage,
                                 etaSec: s.processing.etaSec,
+                                posterUrl: s.processing.posterUrl,
                                 settled,
                             },
                         });

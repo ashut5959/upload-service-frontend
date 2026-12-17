@@ -50,6 +50,7 @@ export interface TranscodingVideo {
     progress: number | null; // 0–100 while transcoding
     stage: "downloading" | "transcoding" | "uploading" | null;
     etaSec: number | null;
+    posterUrl: string | null; // presigned, ~1 hour
     since: string; // when it entered its current state
     uploadedById: string;
     tenantId: string | null;

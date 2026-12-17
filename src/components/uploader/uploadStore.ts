@@ -50,6 +50,9 @@ export async function loadQueue(): Promise<UploadUIItem[]> {
             _lastTime: undefined,
             // the File is gone, so every unfinished item needs the user to reattach it
             needsFile: unfinished,
+            // Poll finished uploads once more: signed URLs (poster) expire, and a
+            // poster may have been added since (backfill).
+            server: i.server ? { ...i.server, settled: false } : undefined,
         };
     });
 }
