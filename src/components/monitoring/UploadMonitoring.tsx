@@ -1,7 +1,9 @@
 import { useState } from "react";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { AlertCircle, Ban, CheckCircle2, Clapperboard, Clock, Files, Loader, Loader2, RefreshCw, XCircle, type LucideIcon } from "lucide-react";
 import {
+    adminApi,
     BUCKETS,
     PROCESSING_BUCKETS,
     reportApi,
@@ -541,12 +543,33 @@ function TranscodingSection({ report, error }: { report?: TranscodingReport; err
                                     </div>
                                 </div>
                                 <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{elapsed(v.since)} ago</span>
+                                <RetryButton uploadId={v.uploadId} filename={v.filename} />
                             </li>
                         ))}
                     </ul>
                 </div>
             )}
         </section>
+    );
+}
+
+// Re-runs transcoding for a FAILED video. The row moves to the queue on the
+// next report refresh, which this triggers right away.
+function RetryButton({ uploadId, filename }: { uploadId: string; filename: string }) {
+    const qc = useQueryClient();
+    const retry = useMutation({
+        mutationFn: () => adminApi.retryTranscode(uploadId),
+        onSuccess: () => {
+            toast.success("Transcoding queued again", { description: filename });
+            void qc.invalidateQueries({ queryKey: ["report"] });
+        },
+        onError: (err) => toast.error("Couldn't retry", { description: err instanceof Error ? err.message : String(err) }),
+    });
+    return (
+        <Button size="sm" variant="outline" className="h-7 shrink-0" disabled={retry.isPending} onClick={() => retry.mutate()}>
+            {retry.isPending ? <Loader2 className="size-3.5 animate-spin" /> : <RefreshCw className="size-3.5" />}
+            Retry
+        </Button>
     );
 }
 

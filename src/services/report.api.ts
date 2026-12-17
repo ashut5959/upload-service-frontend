@@ -83,6 +83,20 @@ async function getJson<T>(path: string, params: Record<string, string | number |
     return (await res.json()) as T;
 }
 
+async function postJson<T>(path: string): Promise<T> {
+    const res = await fetch(`${API_BASE}${path}`, {
+        method: "POST",
+        credentials: "include",
+        headers: ADMIN_API_KEY ? { "X-Api-Key": ADMIN_API_KEY } : undefined,
+    });
+    if (!res.ok) {
+        // the API answers errors as { message } — show that, not the raw body
+        const body = await res.json().catch(() => null);
+        throw new Error(body?.message ?? body?.error ?? `HTTP ${res.status}`);
+    }
+    return (await res.json()) as T;
+}
+
 export const reportApi = {
     summary: (f: ReportFilter) => getJson<UploadSummary>("/reports/uploads/summary", { ...f }),
     timeseries: (f: ReportFilter, days: number) =>
@@ -90,4 +104,10 @@ export const reportApi = {
     transcoding: (f: ReportFilter) => getJson<TranscodingReport>("/reports/uploads/transcoding", { ...f }),
     recent: (f: ReportFilter, limit: number, bucket?: Bucket) =>
         getJson<RecentUpload[]>("/reports/uploads/recent", { ...f, limit, bucket }),
+};
+
+// Operator actions (same X-Api-Key as the reports).
+export const adminApi = {
+    retryTranscode: (uploadId: string) =>
+        postJson<{ status: "queued"; uploadId: string }>(`/admin/uploads/${uploadId}/transcode/retry`),
 };
