@@ -522,6 +522,30 @@ function TranscodingSection({ report, error }: { report?: TranscodingReport; err
                     )}
                 </div>
             </div>
+
+            {report && report.failed.length > 0 && (
+                <div className="border-t p-4">
+                    <h3 className="mb-2 flex items-center gap-2 text-sm font-medium">
+                        <XCircle className="size-4 text-[#dc3c3d]" />
+                        Failed videos
+                        <span className="font-normal text-muted-foreground">· {nf.format(report.counts.failed)}</span>
+                    </h3>
+                    <ul className="divide-y rounded-lg border text-sm">
+                        {report.failed.map((v) => (
+                            <li key={v.uploadId} className="flex items-start gap-3 px-3 py-2">
+                                <Thumb url={v.posterUrl} />
+                                <div className="min-w-0 flex-1">
+                                    <div className="truncate font-medium" title={v.filename}>{v.filename}</div>
+                                    <div className="line-clamp-2 break-all font-mono text-xs text-muted-foreground" title={v.processingError ?? undefined}>
+                                        {v.processingError ?? "No error recorded"}
+                                    </div>
+                                </div>
+                                <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{elapsed(v.since)} ago</span>
+                            </li>
+                        ))}
+                    </ul>
+                </div>
+            )}
         </section>
     );
 }

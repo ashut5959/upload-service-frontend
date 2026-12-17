@@ -63,6 +63,7 @@ export interface TranscodingReport {
     // running first (position null), then the waiting line (position 1 = next)
     active: Array<TranscodingVideo & { position: number | null }>;
     recentlyFinished: TranscodingVideo[];
+    failed: TranscodingVideo[]; // every failed video, newest first (up to 50)
     generatedAt: string;
 }
 
