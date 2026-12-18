@@ -4,6 +4,7 @@ import { postJson } from "./http";
 import { uploadChunkWithXhr } from "./xhrUploads";
 import { backoff } from "./retry";
 import { hashFile } from "./hash";
+import { PartUrlCache } from "./partUrls";
 
 type InitResp =
     | {
@@ -24,8 +25,8 @@ type InitResp =
         totalParts?: number;
     };
 
-type PresignResp = {
-    url: string;
+type PresignPartsResp = {
+    parts: { partNumber: number; url: string }[];
     expiresIn?: number;
 };
 
@@ -309,6 +310,17 @@ export class Uploader {
             const inFlightControllers: AbortController[] = [];
             this.controllers.set(uploadId, inFlightControllers);
 
+            // Part numbers are 1-based on the server; queue holds 0-based indexes.
+            const partUrls = new PartUrlCache(
+                (partNumbers) =>
+                    postJson<PresignPartsResp>(
+                        this.fullUrl(`/uploads/${uploadId}/presign-parts`),
+                        { partNumbers },
+                        tokenHeader(state.uploadToken)
+                    ),
+                () => queue.map((i) => i + 1)
+            );
+
             const uploadIndex = async (index: number) => {
                 for (let attempt = 1; attempt <= this.opts.maxRetries; attempt++) {
                     this.assertRunnable(uploadId, runId);
@@ -316,17 +328,20 @@ export class Uploader {
                     const controller = new AbortController();
                     inFlightControllers.push(controller);
                     try {
-                        const presignResp = await postJson<PresignResp>(
-                            this.fullUrl(`/uploads/${uploadId}/presign-part`),
-                            { partNumber: index + 1 }, // server expects 1-based PartNumber
-                            tokenHeader(state.uploadToken)
-                        );
+                        const url = await partUrls.get(index + 1);
 
-                        const { etag } = await uploadChunkWithXhr(presignResp.url, blobs[index], controller.signal, (p) => {
-                            callbacks?.onPartProgress?.(index, p);
-                            inFlightBytes.set(index, Math.round((p / 100) * blobs[index].size));
-                            reportProgress();
-                        });
+                        let etag: string;
+                        try {
+                            ({ etag } = await uploadChunkWithXhr(url, blobs[index], controller.signal, (p) => {
+                                callbacks?.onPartProgress?.(index, p);
+                                inFlightBytes.set(index, Math.round((p / 100) * blobs[index].size));
+                                reportProgress();
+                            }));
+                        } catch (e) {
+                            // maybe expired or rejected: the retry signs a fresh URL
+                            partUrls.invalidate(index + 1);
+                            throw e;
+                        }
 
                         inFlightBytes.delete(index);
                         state.uploadedParts[index] = etag;
