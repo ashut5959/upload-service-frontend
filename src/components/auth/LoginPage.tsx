@@ -17,6 +17,7 @@ export default function LoginPage() {
     const [email, setEmail] = useState("");
     const [password, setPassword] = useState("");
     const [displayName, setDisplayName] = useState("");
+    const [rememberMe, setRememberMe] = useState(true);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
@@ -27,7 +28,7 @@ export default function LoginPage() {
         setBusy(true);
         setError(null);
         try {
-            if (mode === "signIn") await login(email, password);
+            if (mode === "signIn") await login(email, password, rememberMe);
             else await register(email, password, displayName);
         } catch (err) {
             setError(err instanceof AuthError ? err.message : "Can't reach the sign-in service. Try again.");
@@ -84,6 +85,19 @@ export default function LoginPage() {
                         />
                         {signUp && <span className="text-xs text-muted-foreground">At least 8 characters.</span>}
                     </label>
+
+                    {!signUp && (
+                        <label className="flex items-center gap-2 text-sm">
+                            <input
+                                type="checkbox"
+                                className="size-4 accent-primary"
+                                checked={rememberMe}
+                                onChange={(e) => setRememberMe(e.target.checked)}
+                            />
+                            Keep me signed in
+                            <span className="text-muted-foreground">(off: until you close the browser)</span>
+                        </label>
+                    )}
 
                     {(error ?? auth.error) && (
                         <p role="alert" className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">

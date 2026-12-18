@@ -1,6 +1,7 @@
 import { AppearanceSection, BrowserUploadSection, NotificationsSection, PlayerSection } from "./BrowserSections";
 import { UploadLimitsSection, VideoQualitySection } from "./ServerSections";
 import { HistorySection, StatusSection } from "./StatusSections";
+import { ActivitySection, SessionsSection } from "./SecuritySections";
 
 // Settings, grouped by who owns them: this browser (localStorage),
 // upload-service (upload limits) and transcode-service (video quality).
@@ -8,6 +9,8 @@ const LINKS = [
     { id: "upload", label: "Upload" },
     { id: "limits", label: "Upload limits" },
     { id: "quality", label: "Video quality" },
+    { id: "sessions", label: "Sessions" },
+    { id: "activity", label: "Security log" },
     { id: "appearance", label: "Appearance" },
     { id: "player", label: "Player" },
     { id: "notifications", label: "Notifications" },
@@ -43,6 +46,8 @@ export default function SettingsPage() {
             <BrowserUploadSection />
             <UploadLimitsSection />
             <VideoQualitySection />
+            <SessionsSection />
+            <ActivitySection />
             <AppearanceSection />
             <PlayerSection />
             <NotificationsSection />

@@ -164,8 +164,14 @@ export function bootstrapAuth() {
     void refreshSession();
 }
 
-export async function login(email: string, password: string) {
-    applySession(await call<SessionBody>("/auth/login", { method: "POST", body: JSON.stringify({ email, password }) }));
+// rememberMe off: the session ends when the browser closes (and after 12 h).
+export async function login(email: string, password: string, rememberMe = true) {
+    applySession(
+        await call<SessionBody>("/auth/login", {
+            method: "POST",
+            body: JSON.stringify({ email, password, rememberMe }),
+        })
+    );
 }
 
 export async function register(email: string, password: string, displayName: string) {
@@ -180,6 +186,17 @@ export async function register(email: string, password: string, displayName: str
 export async function logout() {
     try {
         await call("/auth/logout", { method: "POST" });
+    } finally {
+        clear();
+        channel?.postMessage({ type: "signedOut" } satisfies TabMessage);
+    }
+}
+
+// Ends every session of this account, on every device, this one included.
+export async function logoutEverywhere() {
+    try {
+        const res = await authFetch(`${AUTH_API_BASE}/auth/logout-all`, { method: "POST", credentials: "include" });
+        if (!res.ok && res.status !== 401) throw new AuthError(res.status, `HTTP ${res.status}`);
     } finally {
         clear();
         channel?.postMessage({ type: "signedOut" } satisfies TabMessage);

@@ -11,12 +11,14 @@ import {
     type HistoryEntry,
 } from "@/services/settings.api";
 import { formatTimeAgo } from "@/lib/format";
+import { AUTH_API_BASE } from "@/auth/session";
 import { Notice, Section } from "./fields";
 import { settingsKeys } from "./queryKeys";
 
 const SERVICES = [
     { name: "upload-service", base: API_BASE },
     { name: "transcode-service", base: TRANSCODE_API_BASE },
+    { name: "auth-service", base: AUTH_API_BASE },
 ];
 
 // Short, readable list of a /status body: "database ok · kafka configured · queued 2".
