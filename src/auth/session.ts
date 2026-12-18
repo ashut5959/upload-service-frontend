@@ -60,13 +60,35 @@ function setState(next: AuthState) {
     if (userChanged) userChangeListeners.forEach((l) => l());
 }
 
+// Not a secret: remembers whether this browser was last signed in or out, so
+// a signed-out visitor's load skips /auth/refresh (which would 401 and show
+// up as a console error). The httpOnly cookie still decides: with no hint
+// yet (first visit, or a session from before this existed) we ask once.
+const HINT_KEY = "uploads.auth.signedIn";
+const setHint = (on: boolean) => {
+    try {
+        localStorage.setItem(HINT_KEY, on ? "1" : "0");
+    } catch {
+        // storage blocked: we just always try the refresh
+    }
+};
+const knownSignedOut = () => {
+    try {
+        return localStorage.getItem(HINT_KEY) === "0";
+    } catch {
+        return false;
+    }
+};
+
 function adopt(token: string, until: number, user: AuthUser) {
+    setHint(true);
     accessToken = token;
     expiresAt = until;
     setState({ status: "signedIn", user, error: null });
 }
 
 function clear(error: string | null = null) {
+    setHint(false);
     accessToken = null;
     expiresAt = 0;
     setState({ status: "signedOut", user: null, error });
@@ -162,7 +184,8 @@ let bootstrapped = false;
 export function bootstrapAuth() {
     if (bootstrapped) return;
     bootstrapped = true;
-    void refreshSession();
+    if (knownSignedOut()) clear();
+    else void refreshSession();
 }
 
 // rememberMe off: the session ends when the browser closes (and after 12 h).
