@@ -94,10 +94,35 @@ export async function getVideo(videoId: string, token?: string, signal?: AbortSi
     return (await (await ownerFetch(`/videos/${videoId}`, { token, signal })).json()) as Video;
 }
 
-// Counts one play; returns the new total. Owner headers let a private video's owner count too.
-export async function recordView(videoId: string, token?: string): Promise<{ viewCount: number }> {
-    const res = await ownerFetch(`/videos/${videoId}/view`, { method: "POST", token, keepalive: true });
-    return (await res.json()) as { viewCount: number };
+const VIEWER_ID_KEY = "viewerId.v1";
+
+// A random id for this browser, so the server can count one view per viewer
+// when nobody is signed in. Not personal data; clearing site data resets it.
+function viewerId(): string | undefined {
+    try {
+        let id = localStorage.getItem(VIEWER_ID_KEY);
+        if (!id) {
+            id = crypto.randomUUID();
+            localStorage.setItem(VIEWER_ID_KEY, id);
+        }
+        return id;
+    } catch {
+        return undefined; // storage blocked: the server falls back to the IP
+    }
+}
+
+// Reports one play. The server counts it as a view at most once per viewer per
+// few hours (counted says whether this one did) and returns the total. Owner
+// headers let a private video's owner count too.
+export async function recordView(videoId: string, token?: string): Promise<{ viewCount: number; counted: boolean }> {
+    const id = viewerId();
+    const res = await ownerFetch(`/videos/${videoId}/view`, {
+        method: "POST",
+        token,
+        keepalive: true,
+        headers: id ? { "X-Viewer-Id": id } : {},
+    });
+    return (await res.json()) as { viewCount: number; counted: boolean };
 }
 
 // Owner only: with the upload token, or signed in as the uploader.
