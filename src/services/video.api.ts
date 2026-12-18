@@ -13,6 +13,8 @@ export interface Video {
     description: string;
     visibility: VideoVisibility;
     viewCount: number;
+    // Copy from engagement-service, up to ~30 s behind; the like button reads it live.
+    likeCount: number;
     filename: string;
     size: number;
     durationSec: number | null; // null for videos transcoded before durations were stored
