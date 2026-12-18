@@ -4,7 +4,8 @@ export type UploadOptions = {
     maxRetries?: number; // per chunk, default 5
     apiBase?: string; // backend base URL, default from env or "/api"
     storageKeyPrefix?: string; // localStorage prefix
-    initFields?: Record<string, unknown>; // extra fields merged into the /uploads/init body (owner, tenant, metadata...)
+    initFields?: Record<string, unknown>; // extra fields merged into the /uploads/init body (metadata...)
+    getHeaders?: () => Promise<Record<string, string>>; // extra headers for /uploads/init, e.g. Authorization
 };
 
 export type UploadCallbacks = {

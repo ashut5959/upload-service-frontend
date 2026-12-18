@@ -7,6 +7,7 @@ import { useNetworkQuality } from "@/hooks/useNetworkQuality";
 import { saveQueue, loadQueue } from "./uploadStore";
 import { getClientSettings, useClientSettings } from "@/settings/clientSettings";
 import { notify } from "@/settings/notify";
+import { authHeaders } from "@/auth/session";
 import {
     deleteUpload,
     getUploadStatus,
@@ -58,12 +59,9 @@ const uploader = new Uploader({
     chunkSize: initialSettings.chunkSizeMB * MB,
     concurrency: initialSettings.chunkConcurrency,
     maxRetries: initialSettings.maxRetries,
+    // The owner (user, tenant) comes from the access token, not the body.
+    getHeaders: authHeaders,
     initFields: {
-        // TODO: replace with the signed-in user/tenant once auth is wired up.
-        // Keep in sync with CURRENT_USER in services/settings.api.ts.
-        uploadedById: "1234567",
-        uploadedByType: "user",
-        tenantId: "1234567",
         metadata: { purpose: "tutorial_video" },
     },
 });

@@ -73,6 +73,7 @@ export class Uploader {
             apiBase: opts?.apiBase ?? "",
             storageKeyPrefix: opts?.storageKeyPrefix ?? "uploadsdk",
             initFields: opts?.initFields ?? {},
+            getHeaders: opts?.getHeaders ?? (async () => ({})),
         };
     }
 
@@ -139,7 +140,7 @@ export class Uploader {
             size: totalSize,
             chunkSize: providedChunkSize,
             contentHash,
-        });
+        }, await this.opts.getHeaders());
 
         const uploadId = initResp.uploadId;
 

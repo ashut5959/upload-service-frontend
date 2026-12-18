@@ -1,0 +1,203 @@
+import { useSyncExternalStore } from "react";
+
+// ===========================================================================
+// Signed-in session (auth-service).
+//
+// The access token (short-lived JWT) lives only in memory. The refresh token
+// is an httpOnly cookie that page scripts never see; on load and before the
+// access token runs out we trade it at /auth/refresh for a new pair.
+//
+// Tabs share the cookie, and every refresh replaces it, so refreshes are
+// serialized across tabs (Web Locks) and each tab tells the others about
+// sign-in, sign-out and new tokens (BroadcastChannel).
+// ===========================================================================
+
+export const AUTH_API_BASE = (import.meta.env.VITE_AUTH_API_URL || "http://localhost:3010").replace(/\/$/, "");
+
+export type AuthUser = {
+    id: string;
+    tenantId: string;
+    email: string;
+    displayName: string;
+    userType: string;
+    role: "user" | "admin";
+};
+
+export type AuthState =
+    | { status: "loading"; user: null; error: null }
+    | { status: "signedIn"; user: AuthUser; error: null }
+    | { status: "signedOut"; user: null; error: string | null };
+
+type SessionBody = { accessToken: string; expiresIn: number; user: AuthUser };
+
+export class AuthError extends Error {
+    status: number;
+    constructor(status: number, message: string) {
+        super(message);
+        this.status = status;
+    }
+}
+
+// Refresh this long before the access token expires.
+const EARLY_REFRESH_MS = 60_000;
+
+let state: AuthState = { status: "loading", user: null, error: null };
+let accessToken: string | null = null;
+let expiresAt = 0;
+const listeners = new Set<() => void>();
+const userChangeListeners = new Set<() => void>();
+
+const channel = typeof BroadcastChannel !== "undefined" ? new BroadcastChannel("uploads-auth") : null;
+type TabMessage =
+    | { type: "session"; accessToken: string; expiresAt: number; user: AuthUser }
+    | { type: "signedOut" };
+
+function setState(next: AuthState) {
+    const userChanged = state.user?.id !== next.user?.id;
+    state = next;
+    listeners.forEach((l) => l());
+    if (userChanged) userChangeListeners.forEach((l) => l());
+}
+
+function adopt(token: string, until: number, user: AuthUser) {
+    accessToken = token;
+    expiresAt = until;
+    setState({ status: "signedIn", user, error: null });
+}
+
+function clear(error: string | null = null) {
+    accessToken = null;
+    expiresAt = 0;
+    setState({ status: "signedOut", user: null, error });
+}
+
+function applySession(body: SessionBody) {
+    const until = Date.now() + body.expiresIn * 1000;
+    adopt(body.accessToken, until, body.user);
+    channel?.postMessage({ type: "session", accessToken: body.accessToken, expiresAt: until, user: body.user } satisfies TabMessage);
+}
+
+channel?.addEventListener("message", (e: MessageEvent<TabMessage>) => {
+    if (e.data.type === "session") adopt(e.data.accessToken, e.data.expiresAt, e.data.user);
+    else clear();
+});
+
+async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
+    const res = await fetch(`${AUTH_API_BASE}${path}`, {
+        ...init,
+        credentials: "include",
+        headers: { "Content-Type": "application/json", ...init.headers },
+    });
+    if (res.status === 204) return undefined as T;
+    let body: { message?: string } | null = null;
+    try {
+        body = await res.json();
+    } catch {
+        // empty or not JSON
+    }
+    if (!res.ok) throw new AuthError(res.status, body?.message ?? `HTTP ${res.status}`);
+    return body as T;
+}
+
+const freshEnough = () => !!accessToken && expiresAt - EARLY_REFRESH_MS > Date.now();
+
+async function withRefreshLock<T>(fn: () => Promise<T>): Promise<T> {
+    if (typeof navigator !== "undefined" && navigator.locks) {
+        return navigator.locks.request("uploads-auth-refresh", fn);
+    }
+    return fn();
+}
+
+let refreshing: Promise<string | null> | null = null;
+
+// A new access token from the refresh cookie; null when not signed in.
+export function refreshSession(): Promise<string | null> {
+    refreshing ??= withRefreshLock(async () => {
+        // Another tab may have refreshed while we waited for the lock.
+        if (freshEnough()) return accessToken;
+        try {
+            const body = await call<SessionBody>("/auth/refresh", { method: "POST" });
+            applySession(body);
+            return body.accessToken;
+        } catch (err) {
+            if (err instanceof AuthError && err.status === 401) {
+                clear();
+                return null;
+            }
+            // auth-service unreachable: keep what we have, report if nothing.
+            if (state.status === "loading") clear("Can't reach the sign-in service. Is auth-service running?");
+            return accessToken;
+        }
+    }).finally(() => {
+        refreshing = null;
+    });
+    return refreshing;
+}
+
+export async function getAccessToken(): Promise<string | null> {
+    if (freshEnough()) return accessToken;
+    if (state.status === "signedOut") return null;
+    return refreshSession();
+}
+
+export async function authHeaders(): Promise<Record<string, string>> {
+    const token = await getAccessToken();
+    return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
+// fetch with the access token; on a 401 refreshes once and retries.
+export async function authFetch(url: string, init: RequestInit = {}): Promise<Response> {
+    const send = async () =>
+        fetch(url, { ...init, headers: { ...(init.headers as Record<string, string>), ...(await authHeaders()) } });
+    const res = await send();
+    if (res.status !== 401 || state.status !== "signedIn") return res;
+    expiresAt = 0;
+    if (!(await refreshSession())) return res;
+    return send();
+}
+
+let bootstrapped = false;
+// Restore the session from the refresh cookie once, at startup.
+export function bootstrapAuth() {
+    if (bootstrapped) return;
+    bootstrapped = true;
+    void refreshSession();
+}
+
+export async function login(email: string, password: string) {
+    applySession(await call<SessionBody>("/auth/login", { method: "POST", body: JSON.stringify({ email, password }) }));
+}
+
+export async function register(email: string, password: string, displayName: string) {
+    applySession(
+        await call<SessionBody>("/auth/register", {
+            method: "POST",
+            body: JSON.stringify({ email, password, displayName }),
+        })
+    );
+}
+
+export async function logout() {
+    try {
+        await call("/auth/logout", { method: "POST" });
+    } finally {
+        clear();
+        channel?.postMessage({ type: "signedOut" } satisfies TabMessage);
+    }
+}
+
+// Runs when the signed-in user changes (sign-in, sign-out, switch), so
+// per-user caches can be dropped.
+export function onUserChange(cb: () => void): () => void {
+    userChangeListeners.add(cb);
+    return () => userChangeListeners.delete(cb);
+}
+
+const subscribe = (l: () => void) => {
+    listeners.add(l);
+    return () => listeners.delete(l);
+};
+
+export function useAuth(): AuthState {
+    return useSyncExternalStore(subscribe, () => state);
+}

@@ -1,4 +1,5 @@
 import { API_BASE, HttpError } from "@/services/upload.api";
+import { authFetch } from "@/auth/session";
 
 // ===========================================================================
 // Server-side settings. Each service owns its own part and is called
@@ -11,20 +12,12 @@ import { API_BASE, HttpError } from "@/services/upload.api";
 
 export const TRANSCODE_API_BASE = (import.meta.env.VITE_TRANSCODE_API_URL || "http://localhost:3002").replace(/\/$/, "");
 
-// TODO: replace with the signed-in user/tenant once auth is wired up.
-// Must match the uploadedById/tenantId the uploader sends (useUploaderManager.ts).
-export const CURRENT_USER = { userId: "1234567", tenantId: "1234567", userType: "user" };
-
-const identityHeaders = () => ({
-    "X-User-Id": CURRENT_USER.userId,
-    "X-Tenant-Id": CURRENT_USER.tenantId,
-    "X-User-Type": CURRENT_USER.userType,
-});
-
+// Settings belong to the signed-in user: both services read who that is from
+// the access token (Authorization: Bearer), never from the request body.
 async function request<T>(url: string, init: RequestInit = {}): Promise<T> {
-    const res = await fetch(url, {
+    const res = await authFetch(url, {
         ...init,
-        headers: { "Content-Type": "application/json", ...identityHeaders(), ...init.headers },
+        headers: { "Content-Type": "application/json", ...(init.headers as Record<string, string>) },
     });
     if (!res.ok) {
         let message = `HTTP ${res.status}`;
