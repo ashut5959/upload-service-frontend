@@ -7,7 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { PlayerControls } from "@/components/player/PlayerControls";
 import { useHls } from "@/hooks/useHls";
-import { formatBytes, formatClock, formatTimeAgo, formatViews } from "@/lib/format";
+import { formatBytes, formatClock, formatTimeAgo, formatViews, uploaderInitials, uploaderLabel } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { watchHistory } from "@/lib/watchHistory";
 import { HttpError } from "@/services/upload.api";
@@ -245,11 +245,11 @@ export function WatchPage({ videoId }: { videoId: string }) {
                         <div className="mt-3 flex flex-wrap items-center gap-3">
                             <Avatar className="size-10">
                                 <AvatarFallback className="text-sm font-medium">
-                                    {video.uploadedById.slice(0, 2).toUpperCase()}
+                                    {uploaderInitials(video)}
                                 </AvatarFallback>
                             </Avatar>
                             <div className="flex flex-col">
-                                <span className="font-medium">{video.uploadedById}</span>
+                                <span className="font-medium">{uploaderLabel(video)}</span>
                                 <span className="text-sm text-muted-foreground">
                                     {[
                                         formatViews(video.viewCount),

@@ -18,6 +18,7 @@ export interface Video {
     durationSec: number | null; // null for videos transcoded before durations were stored
     posterUrl: string | null; // presigned JPEG, valid a few hours
     uploadedById: string;
+    uploaderName: string | null; // display name from auth-service; null when unknown
     createdAt: string | null;
     hlsPlaylist: string; // relative to the API
     thumbnailsVtt: string | null; // seek-bar thumbnails (WebVTT), relative to the API

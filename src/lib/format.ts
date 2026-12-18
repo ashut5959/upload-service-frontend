@@ -55,3 +55,17 @@ export function formatViews(count: number) {
     if (count <= 0) return "No views";
     return `${compactNumber.format(count)} ${count === 1 ? "view" : "views"}`;
 }
+
+// The uploader as shown on a video: their name, or their id when the name
+// isn't known (legacy uploads, or a user auth-service hasn't synced yet).
+export function uploaderLabel(video: { uploaderName: string | null; uploadedById: string }) {
+    return video.uploaderName?.trim() || video.uploadedById;
+}
+
+// Avatar initials: first letters of the first two words of a name ("Asutosh
+// Paul" → "AP"), or the first two characters of an id.
+export function uploaderInitials(video: { uploaderName: string | null; uploadedById: string }) {
+    const words = video.uploaderName?.trim().split(/\s+/).filter(Boolean) ?? [];
+    if (words.length >= 2) return (words[0]![0]! + words[1]![0]!).toUpperCase();
+    return (words[0] ?? video.uploadedById).slice(0, 2).toUpperCase();
+}

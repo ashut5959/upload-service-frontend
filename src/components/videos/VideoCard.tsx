@@ -4,7 +4,7 @@ import { Film, Link2, Lock, Volume2, VolumeX } from "lucide-react";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { useHls } from "@/hooks/useHls";
 import { cn } from "@/lib/utils";
-import { formatClock, formatTimeAgo, formatViews } from "@/lib/format";
+import { formatClock, formatTimeAgo, formatViews, uploaderInitials, uploaderLabel } from "@/lib/format";
 import { useWatchEntry } from "@/lib/watchHistory";
 import { videoHlsUrl, type Video } from "@/services/video.api";
 import { previewStore, useIsPreviewActive, usePreviewMuted } from "./previewStore";
@@ -193,7 +193,7 @@ export function VideoCard({ video, variant = "grid" }: { video: Video; variant?:
                 {!compact && (
                     <Avatar className="size-9 shrink-0">
                         <AvatarFallback className="text-xs font-medium">
-                            {video.uploadedById.slice(0, 2).toUpperCase()}
+                            {uploaderInitials(video)}
                         </AvatarFallback>
                     </Avatar>
                 )}
@@ -205,7 +205,7 @@ export function VideoCard({ video, variant = "grid" }: { video: Video; variant?:
                     >
                         {video.title}
                     </Link>
-                    <span className="truncate text-xs text-muted-foreground sm:text-sm">{video.uploadedById}</span>
+                    <span className="truncate text-xs text-muted-foreground sm:text-sm">{uploaderLabel(video)}</span>
                     <span className="text-xs text-muted-foreground sm:text-sm">
                         {[formatViews(video.viewCount), video.createdAt && formatTimeAgo(video.createdAt)]
                             .filter(Boolean)
