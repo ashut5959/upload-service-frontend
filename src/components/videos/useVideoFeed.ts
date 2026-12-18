@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { keepPreviousData, queryOptions, useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { getOwnedToken } from "@/lib/ownedUploads";
 import { HttpError } from "@/services/upload.api";
-import { getVideo, listVideos, recordView } from "@/services/video.api";
+import { getVideo, listVideos, recordView, type VideoSort } from "@/services/video.api";
 
 // One video, plus the owner's token when this browser uploaded it (that token
 // opens private videos and editing). Shared by the watch page and Continue watching.
@@ -17,11 +17,13 @@ export const videoQuery = (videoId: string) =>
         staleTime: 5 * 60 * 1000,
     });
 
-// The public feed, or search results when q is set.
-export function useVideoFeed(q = "") {
+// The public feed in the given order, or search results when q is set.
+export function useVideoFeed(q = "", sort: VideoSort = "latest") {
+    // The server ignores sort while searching: keep one cache entry per search.
+    const order = q ? "latest" : sort;
     return useInfiniteQuery({
-        queryKey: ["videos", "feed", q],
-        queryFn: ({ pageParam, signal }) => listVideos(pageParam, q, signal),
+        queryKey: ["videos", "feed", q, order],
+        queryFn: ({ pageParam, signal }) => listVideos(pageParam, q, signal, order),
         initialPageParam: null as string | null,
         getNextPageParam: (last) => last.nextCursor,
         // While typing, keep showing the last results until the new ones arrive.

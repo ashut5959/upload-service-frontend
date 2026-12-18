@@ -3,8 +3,9 @@ import { Navigate, useRouterState } from "@tanstack/react-router";
 import { Loader2 } from "lucide-react";
 import { useAuth } from "@/auth/session";
 
-// Pages anyone may open without signing in: browsing and watching videos.
-const isPublicPath = (path: string) => path === "/videos" || path.startsWith("/watch/");
+// Pages anyone may open without signing in: the home page, browsing and
+// watching videos (all public data, no call needs a token).
+const isPublicPath = (path: string) => path === "/" || path === "/videos" || path.startsWith("/watch/");
 
 // Sends signed-out visitors of private pages to /login and back afterwards.
 export default function AuthGate({ children }: { children: ReactNode }) {

@@ -61,10 +61,15 @@ async function ownerFetch(path: string, init: RequestInit & { token?: string } =
 // q: search; every word must match the title, description or filename,
 // exactly or with a small typo. Results come ranked by relevance. The cursor
 // is opaque: pass back nextCursor as-is (a video id, or "o:<n>" for search).
-export function listVideos(cursor?: string | null, q?: string, signal?: AbortSignal) {
+// Feed order: newest first, most views ever, or recent views weighted by age.
+export type VideoSort = "latest" | "popular" | "trending";
+
+export function listVideos(cursor?: string | null, q?: string, signal?: AbortSignal, sort: VideoSort = "latest") {
     const qs = new URLSearchParams({ limit: String(VIDEO_PAGE_SIZE) });
     if (cursor) qs.set("cursor", cursor);
     if (q) qs.set("q", q);
+    // Search results are ranked by relevance; the server ignores sort then.
+    if (sort !== "latest") qs.set("sort", sort);
     return getJson<VideoPage>(`/videos?${qs}`, signal);
 }
 

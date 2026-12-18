@@ -2,14 +2,23 @@ import { Link } from "@tanstack/react-router";
 import { AlertCircle, Loader2, SearchX, Upload, VideoOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { VideoCard, VideoCardSkeleton } from "./VideoCard";
+import type { VideoSort } from "@/services/video.api";
 import { useLoadMoreSentinel, useVideoFeed } from "./useVideoFeed";
 
 const GRID = "grid grid-cols-1 gap-x-4 gap-y-8 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4";
 
-// The feed, or search results for q.
-export function VideoGrid({ q = "", onClearSearch }: { q?: string; onClearSearch?: () => void }) {
+// The feed in the given order, or search results for q.
+export function VideoGrid({
+    q = "",
+    sort = "latest",
+    onClearSearch,
+}: {
+    q?: string;
+    sort?: VideoSort;
+    onClearSearch?: () => void;
+}) {
     const { data, status, error, refetch, fetchNextPage, hasNextPage, isFetchingNextPage, isPlaceholderData } =
-        useVideoFeed(q);
+        useVideoFeed(q, sort);
 
     const sentinel = useLoadMoreSentinel(() => {
         if (hasNextPage && !isFetchingNextPage) void fetchNextPage();
