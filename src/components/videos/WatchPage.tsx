@@ -7,7 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { PlayerControls } from "@/components/player/PlayerControls";
 import { useHls } from "@/hooks/useHls";
-import { formatBytes, formatClock, formatTimeAgo } from "@/lib/format";
+import { formatBytes, formatClock, formatTimeAgo, formatViews } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { watchHistory } from "@/lib/watchHistory";
 import { HttpError } from "@/services/upload.api";
@@ -16,7 +16,7 @@ import { previewStore } from "./previewStore";
 import { VideoCard, VideoCardSkeleton } from "./VideoCard";
 import { VideoDetailsDialog } from "./VideoDetailsDialog";
 import { VISIBILITY_META } from "./visibility";
-import { useVideoFeed, videoQuery } from "./useVideoFeed";
+import { useVideoFeed, useViewCounter, videoQuery } from "./useVideoFeed";
 
 // How often the playback position is written to the watch history while playing.
 const SAVE_EVERY_SEC = 5;
@@ -37,6 +37,7 @@ function Player({ video, token }: { video: Video; token?: string }) {
     // Last position seen while playing. Saved from here on unmount: by then the
     // player is torn down and the element's currentTime is already reset.
     const position = useRef({ time: 0, duration: 0 });
+    const countView = useViewCounter(video.videoId, token);
 
     const { qualities, selected, chooseQuality, playingLabel, error, loading, autoMuted, setAutoMuted } = useHls(
         ref,
@@ -109,6 +110,7 @@ function Player({ video, token }: { video: Video; token?: string }) {
                     onVolumeChange={(e) => !e.currentTarget.muted && setAutoMuted(false)}
                     onTimeUpdate={(e) => {
                         track(e.currentTarget);
+                        countView(e.currentTarget);
                         const t = e.currentTarget.currentTime;
                         if (Math.abs(t - lastSaved.current) >= SAVE_EVERY_SEC) {
                             lastSaved.current = t;
@@ -247,7 +249,11 @@ export function WatchPage({ videoId }: { videoId: string }) {
                             <div className="flex flex-col">
                                 <span className="font-medium">{video.uploadedById}</span>
                                 <span className="text-sm text-muted-foreground">
-                                    {[video.createdAt && formatTimeAgo(video.createdAt), formatBytes(video.size, 1)]
+                                    {[
+                                        formatViews(video.viewCount),
+                                        video.createdAt && formatTimeAgo(video.createdAt),
+                                        formatBytes(video.size, 1),
+                                    ]
                                         .filter(Boolean)
                                         .join(" · ")}
                                 </span>

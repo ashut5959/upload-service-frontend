@@ -47,3 +47,11 @@ export function formatTimeAgo(date: string | Date) {
     }
     return "just now";
 }
+
+const compactNumber = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 });
+
+// "No views", "1 view", "532 views", "1.2K views".
+export function formatViews(count: number) {
+    if (count <= 0) return "No views";
+    return `${compactNumber.format(count)} ${count === 1 ? "view" : "views"}`;
+}

@@ -4,7 +4,7 @@ import { Film, Link2, Lock, Volume2, VolumeX } from "lucide-react";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { useHls } from "@/hooks/useHls";
 import { cn } from "@/lib/utils";
-import { formatClock, formatTimeAgo } from "@/lib/format";
+import { formatClock, formatTimeAgo, formatViews } from "@/lib/format";
 import { useWatchEntry } from "@/lib/watchHistory";
 import { videoHlsUrl, type Video } from "@/services/video.api";
 import { previewStore, useIsPreviewActive, usePreviewMuted } from "./previewStore";
@@ -206,9 +206,11 @@ export function VideoCard({ video, variant = "grid" }: { video: Video; variant?:
                         {video.title}
                     </Link>
                     <span className="truncate text-xs text-muted-foreground sm:text-sm">{video.uploadedById}</span>
-                    {video.createdAt && (
-                        <span className="text-xs text-muted-foreground sm:text-sm">{formatTimeAgo(video.createdAt)}</span>
-                    )}
+                    <span className="text-xs text-muted-foreground sm:text-sm">
+                        {[formatViews(video.viewCount), video.createdAt && formatTimeAgo(video.createdAt)]
+                            .filter(Boolean)
+                            .join(" · ")}
+                    </span>
                 </div>
             </div>
         </div>

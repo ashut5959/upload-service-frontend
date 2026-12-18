@@ -1,13 +1,15 @@
 import { Link } from "@tanstack/react-router";
-import { AlertCircle, Loader2, Upload, VideoOff } from "lucide-react";
+import { AlertCircle, Loader2, SearchX, Upload, VideoOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { VideoCard, VideoCardSkeleton } from "./VideoCard";
 import { useLoadMoreSentinel, useVideoFeed } from "./useVideoFeed";
 
 const GRID = "grid grid-cols-1 gap-x-4 gap-y-8 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4";
 
-export function VideoGrid() {
-    const { data, status, error, refetch, fetchNextPage, hasNextPage, isFetchingNextPage } = useVideoFeed();
+// The feed, or search results for q.
+export function VideoGrid({ q = "", onClearSearch }: { q?: string; onClearSearch?: () => void }) {
+    const { data, status, error, refetch, fetchNextPage, hasNextPage, isFetchingNextPage, isPlaceholderData } =
+        useVideoFeed(q);
 
     const sentinel = useLoadMoreSentinel(() => {
         if (hasNextPage && !isFetchingNextPage) void fetchNextPage();
@@ -38,6 +40,21 @@ export function VideoGrid() {
 
     const videos = data.pages.flatMap((p) => p.items);
 
+    if (videos.length === 0 && q) {
+        return (
+            <div className="flex flex-col items-center gap-3 py-24 text-center">
+                <SearchX className="size-8 text-muted-foreground" />
+                <p className="font-medium">No videos match “{q}”</p>
+                <p className="text-sm text-muted-foreground">Try fewer or different words.</p>
+                {onClearSearch && (
+                    <Button variant="outline" onClick={onClearSearch}>
+                        Clear search
+                    </Button>
+                )}
+            </div>
+        );
+    }
+
     if (videos.length === 0) {
         return (
             <div className="flex flex-col items-center gap-3 py-24 text-center">
@@ -57,7 +74,8 @@ export function VideoGrid() {
 
     return (
         <>
-            <div className={GRID}>
+            {/* Dimmed while the results for a new search are on their way. */}
+            <div className={GRID} style={isPlaceholderData ? { opacity: 0.6 } : undefined} aria-busy={isPlaceholderData}>
                 {videos.map((v) => (
                     <VideoCard key={v.videoId} video={v} />
                 ))}
