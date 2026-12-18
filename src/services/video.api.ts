@@ -57,7 +57,9 @@ async function ownerFetch(path: string, init: RequestInit & { token?: string } =
     return res;
 }
 
-// q: search; every word must appear in the title, description or filename.
+// q: search; every word must match the title, description or filename,
+// exactly or with a small typo. Results come ranked by relevance. The cursor
+// is opaque: pass back nextCursor as-is (a video id, or "o:<n>" for search).
 export function listVideos(cursor?: string | null, q?: string, signal?: AbortSignal) {
     const qs = new URLSearchParams({ limit: String(VIDEO_PAGE_SIZE) });
     if (cursor) qs.set("cursor", cursor);
