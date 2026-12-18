@@ -15,6 +15,7 @@ import { videoHlsUrl, type Video } from "@/services/video.api";
 import { previewStore } from "./previewStore";
 import { VideoCard, VideoCardSkeleton } from "./VideoCard";
 import { VideoDetailsDialog } from "./VideoDetailsDialog";
+import { LikeButton } from "./LikeButton";
 import { VISIBILITY_META } from "./visibility";
 import { useVideoFeed, useViewCounter, videoQuery } from "./useVideoFeed";
 
@@ -261,6 +262,7 @@ export function WatchPage({ videoId }: { videoId: string }) {
                                 </span>
                             </div>
                             <div className="ml-auto flex items-center gap-2">
+                                <LikeButton videoId={video.videoId} />
                                 {visibility && (
                                     <Badge variant="secondary" title={visibility.hint}>
                                         <visibility.icon className="size-3" />
