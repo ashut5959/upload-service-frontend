@@ -23,7 +23,7 @@ function DetailsForm({
     onDone,
 }: {
     uploadId: string;
-    token: string;
+    token?: string;
     initial: Details;
     placeholderTitle: string;
     onDone: () => void;
@@ -135,7 +135,8 @@ function DetailsForm({
 }
 
 // Owner-only editor for a video's title, description and visibility. Loads the
-// current values itself (owner status endpoint), so any caller only needs the token.
+// current values itself (owner status endpoint). Pass the upload token when this
+// browser has it; without one the signed-in uploader's access token is used.
 export function VideoDetailsDialog({
     uploadId,
     token,
@@ -143,7 +144,7 @@ export function VideoDetailsDialog({
     onOpenChange,
 }: {
     uploadId: string;
-    token: string;
+    token?: string;
     open: boolean;
     onOpenChange: (open: boolean) => void;
 }) {

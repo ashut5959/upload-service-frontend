@@ -1,7 +1,9 @@
+import { authFetch } from "@/auth/session";
 import { API_BASE, HttpError, UPLOAD_TOKEN_HEADER } from "@/services/upload.api";
 
 // Video feed, search, view counts and watch data (upload-service /videos). The feed lists public
-// videos; a single video also opens when unlisted, or private with its token.
+// videos; a single video also opens when unlisted, or private for its owner:
+// the upload token kept in this browser, or the signed-in uploader.
 
 export type VideoVisibility = "public" | "unlisted" | "private";
 
@@ -19,7 +21,7 @@ export interface Video {
     createdAt: string | null;
     hlsPlaylist: string; // relative to the API
     thumbnailsVtt: string | null; // seek-bar thumbnails (WebVTT), relative to the API
-    canEdit: boolean; // the request carried this upload's token
+    canEdit: boolean; // the caller owns it (upload token, or signed in as the uploader)
 }
 
 export interface VideoDetailsPatch {
@@ -35,13 +37,24 @@ export interface VideoPage {
 
 export const VIDEO_PAGE_SIZE = 24;
 
-async function getJson<T>(path: string, signal?: AbortSignal, token?: string): Promise<T> {
-    const res = await fetch(`${API_BASE}${path}`, {
-        signal,
-        headers: token ? { [UPLOAD_TOKEN_HEADER]: token } : undefined,
-    });
+const tokenHeader = (token?: string): Record<string, string> => (token ? { [UPLOAD_TOKEN_HEADER]: token } : {});
+
+async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
+    const res = await fetch(`${API_BASE}${path}`, { signal });
     if (!res.ok) throw new HttpError(res.status, `HTTP ${res.status}: ${await res.text()}`);
     return (await res.json()) as T;
+}
+
+// Requests where being the owner matters: the upload token if this browser
+// has it, plus the access token when signed in (authFetch adds it).
+async function ownerFetch(path: string, init: RequestInit & { token?: string } = {}) {
+    const { token, headers, ...rest } = init;
+    const res = await authFetch(`${API_BASE}${path}`, {
+        ...rest,
+        headers: { ...(headers as Record<string, string>), ...tokenHeader(token) },
+    });
+    if (!res.ok) throw new HttpError(res.status, `HTTP ${res.status}: ${await res.text()}`);
+    return res;
 }
 
 // q: search; every word must appear in the title, description or filename.
@@ -52,29 +65,25 @@ export function listVideos(cursor?: string | null, q?: string, signal?: AbortSig
     return getJson<VideoPage>(`/videos?${qs}`, signal);
 }
 
-// With the owner's token the response says canEdit and a private video opens too.
-export function getVideo(videoId: string, token?: string, signal?: AbortSignal) {
-    return getJson<Video>(`/videos/${videoId}`, signal, token);
+// For the owner the response says canEdit, and a private video opens too.
+export async function getVideo(videoId: string, token?: string, signal?: AbortSignal) {
+    return (await (await ownerFetch(`/videos/${videoId}`, { token, signal })).json()) as Video;
 }
 
-// Counts one play; returns the new total. The token lets a private video's owner count too.
+// Counts one play; returns the new total. Owner headers let a private video's owner count too.
 export async function recordView(videoId: string, token?: string): Promise<{ viewCount: number }> {
-    const res = await fetch(`${API_BASE}/videos/${videoId}/view`, {
-        method: "POST",
-        headers: token ? { [UPLOAD_TOKEN_HEADER]: token } : undefined,
-        keepalive: true,
-    });
-    if (!res.ok) throw new HttpError(res.status, `HTTP ${res.status}: ${await res.text()}`);
+    const res = await ownerFetch(`/videos/${videoId}/view`, { method: "POST", token, keepalive: true });
     return (await res.json()) as { viewCount: number };
 }
 
-export async function updateVideoDetails(uploadId: string, token: string, patch: VideoDetailsPatch): Promise<Video> {
-    const res = await fetch(`${API_BASE}/uploads/${uploadId}/details`, {
+// Owner only: with the upload token, or signed in as the uploader.
+export async function updateVideoDetails(uploadId: string, token: string | undefined, patch: VideoDetailsPatch): Promise<Video> {
+    const res = await ownerFetch(`/uploads/${uploadId}/details`, {
         method: "PATCH",
-        headers: { "Content-Type": "application/json", [UPLOAD_TOKEN_HEADER]: token },
+        token,
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(patch),
     });
-    if (!res.ok) throw new HttpError(res.status, `HTTP ${res.status}: ${await res.text()}`);
     return (await res.json()) as Video;
 }
 

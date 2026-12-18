@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import Hls, { type HlsConfig, type Level } from "hls.js";
+import { getAccessToken } from "@/auth/session";
 import { API_BASE, UPLOAD_TOKEN_HEADER } from "@/services/upload.api";
 import { getClientSettings } from "@/settings/clientSettings";
 
@@ -13,6 +14,9 @@ export interface UseHlsOptions {
     // Upload token for the owner-only /uploads/:id/hls route. Without it the
     // source must be public (/videos/:id/hls).
     token?: string;
+    // Send the signed-in user's access token with playlist requests: a private
+    // video watched by its uploader from a browser without the upload token.
+    auth?: boolean;
     // Small, cheap stream for hover previews: lowest rendition, short buffer.
     preview?: boolean;
     autoPlay?: boolean; // default: the "Autoplay" setting (previews always play)
@@ -45,7 +49,7 @@ function errorMessage(status: number | undefined, details: string) {
 }
 
 export function useHls(videoRef: RefObject<HTMLVideoElement | null>, src: string | null, opts: UseHlsOptions = {}) {
-    const { token, preview = false, startAt } = opts;
+    const { token, auth = false, preview = false, startAt } = opts;
     const autoPlay = opts.autoPlay ?? (preview || getClientSettings().autoplay);
     const hlsRef = useRef<Hls | null>(null);
     const [qualities, setQualities] = useState<Quality[]>([]);
@@ -74,8 +78,8 @@ export function useHls(videoRef: RefObject<HTMLVideoElement | null>, src: string
 
         if (!HLS_SUPPORTED) {
             // iOS Safari: native HLS works for public playlists, but it cannot
-            // send the upload token header.
-            if (!token && el.canPlayType("application/vnd.apple.mpegurl")) {
+            // send the upload token or access token headers.
+            if (!token && !auth && el.canPlayType("application/vnd.apple.mpegurl")) {
                 const onLoaded = () => {
                     setLoading(false);
                     start();
@@ -108,14 +112,18 @@ export function useHls(videoRef: RefObject<HTMLVideoElement | null>, src: string
                 maxMaxBufferLength: 15,
                 backBufferLength: 0,
             }),
-            ...(token && {
-                // Playlists come from our API and need the upload token. Segments are
-                // presigned storage URLs: a custom header would break their signature
-                // check / CORS preflight, so only API requests get it.
-                xhrSetup: (xhr: XMLHttpRequest, url: string) => {
+            ...((token || auth) && {
+                // Playlists come from our API and need the owner's credentials. Segments
+                // are presigned storage URLs: a custom header would break their signature
+                // check / CORS preflight, so only API requests get them. The access token
+                // is fetched per request: it is short-lived, and a quality switch loads a
+                // new playlist long after the start.
+                xhrSetup: async (xhr: XMLHttpRequest, url: string) => {
                     if (!url.startsWith(API_BASE)) return;
+                    const bearer = auth ? await getAccessToken() : null;
                     xhr.open("GET", url, true);
-                    xhr.setRequestHeader(UPLOAD_TOKEN_HEADER, token);
+                    if (token) xhr.setRequestHeader(UPLOAD_TOKEN_HEADER, token);
+                    if (bearer) xhr.setRequestHeader("Authorization", `Bearer ${bearer}`);
                 },
             }),
         };
@@ -176,7 +184,7 @@ export function useHls(videoRef: RefObject<HTMLVideoElement | null>, src: string
         };
         // startAt is only read when the source loads; changing it later must not reload.
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [videoRef, src, token, preview, autoPlay]);
+    }, [videoRef, src, token, auth, preview, autoPlay]);
 
     const chooseQuality = useCallback((index: number) => {
         setSelected(index);

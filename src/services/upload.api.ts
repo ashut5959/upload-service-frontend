@@ -1,3 +1,5 @@
+import { authFetch } from "@/auth/session";
+
 export const API_BASE = (import.meta.env.VITE_BASE_API_URL || "http://localhost:3001").replace(/\/$/, "");
 
 export const UPLOAD_TOKEN_HEADER = "X-Upload-Token";
@@ -49,9 +51,11 @@ export class HttpError extends Error {
     }
 }
 
-export async function getUploadStatus(uploadId: string, token: string, signal?: AbortSignal): Promise<UploadStatus> {
-    const res = await fetch(`${API_BASE}/uploads/${uploadId}`, {
-        headers: { [UPLOAD_TOKEN_HEADER]: token },
+// The owner's view of an upload: with its token, or as the signed-in uploader
+// (authFetch adds the access token when there is a session).
+export async function getUploadStatus(uploadId: string, token?: string, signal?: AbortSignal): Promise<UploadStatus> {
+    const res = await authFetch(`${API_BASE}/uploads/${uploadId}`, {
+        headers: token ? { [UPLOAD_TOKEN_HEADER]: token } : {},
         credentials: "include",
         signal,
     });

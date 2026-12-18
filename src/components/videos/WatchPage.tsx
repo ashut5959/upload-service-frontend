@@ -42,7 +42,9 @@ function Player({ video, token }: { video: Video; token?: string }) {
     const { qualities, selected, chooseQuality, playingLabel, error, loading, autoMuted, setAutoMuted } = useHls(
         ref,
         videoHlsUrl(video.videoId),
-        { startAt: resume?.at, token }
+        // The owner without this browser's upload token is signed in: playlists get the
+        // access token. Not keyed on visibility, so making it private doesn't reload playback.
+        { startAt: resume?.at, token, auth: video.canEdit && !token }
     );
 
     const track = (el: HTMLVideoElement) => {
@@ -265,7 +267,7 @@ export function WatchPage({ videoId }: { videoId: string }) {
                                         {visibility.label}
                                     </Badge>
                                 )}
-                                {video.canEdit && data.token && (
+                                {video.canEdit && (
                                     <Button variant="outline" size="sm" onClick={() => setEditing(true)}>
                                         <Pencil /> Edit details
                                     </Button>
@@ -273,7 +275,7 @@ export function WatchPage({ videoId }: { videoId: string }) {
                             </div>
                         </div>
                         <Description text={video.description} />
-                        {video.canEdit && data.token && (
+                        {video.canEdit && (
                             <VideoDetailsDialog
                                 uploadId={video.videoId}
                                 token={data.token}
