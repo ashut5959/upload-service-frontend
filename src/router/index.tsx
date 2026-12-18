@@ -7,6 +7,9 @@ import { videosRoute } from "./videos.route";
 import { watchRoute } from "./watch.route";
 import { settingsRoute } from "./settings.route";
 import { loginRoute } from "./login.route";
+import { forgotPasswordRoute } from "./forgot-password.route";
+import { resetPasswordRoute } from "./reset-password.route";
+import { verifyEmailRoute } from "./verify-email.route";
 
 // Build route tree
 const routeTree = rootRoute.addChildren([
@@ -17,6 +20,9 @@ const routeTree = rootRoute.addChildren([
     watchRoute,
     settingsRoute,
     loginRoute,
+    forgotPasswordRoute,
+    resetPasswordRoute,
+    verifyEmailRoute,
 ]);
 
 export const router = createRouter({ routeTree });

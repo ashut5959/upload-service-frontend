@@ -1,13 +1,15 @@
+import { useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { toast } from "sonner";
-import { Laptop, Loader2, LogOut, MonitorSmartphone, ShieldCheck } from "lucide-react";
+import { KeyRound, Laptop, Loader2, LogOut, MonitorSmartphone, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import { logout, logoutEverywhere } from "@/auth/session";
+import { AuthError, changePassword, logout, logoutEverywhere } from "@/auth/session";
 import { getActivity, listSessions, revokeOtherSessions, revokeSession, type SecurityEvent } from "@/services/auth.api";
 import { formatTimeAgo } from "@/lib/format";
-import { Notice, Section } from "./fields";
+import { Notice, Row, Section } from "./fields";
 import { settingsKeys } from "./queryKeys";
 
 // Where this account is signed in, and what has happened to it. Both live in
@@ -129,12 +131,17 @@ const EVENT_LABELS: Record<SecurityEvent["type"], string> = {
     password_changed: "Password changed",
     account_disabled: "Account disabled",
     account_enabled: "Account enabled",
+    password_reset_requested: "Password reset requested",
+    password_reset: "Password reset by email link",
+    email_verified: "Email confirmed",
+    email_verify_failed: "Confirmation email could not be sent",
 };
 
 const REASONS: Record<string, string> = {
     user_revoked: "by you",
     logout_all: "signed out everywhere",
     password_changed: "password changed",
+    password_reset: "password reset",
     admin: "by an admin",
     account_disabled: "account disabled",
     idle_timeout: "inactive too long",
@@ -142,7 +149,13 @@ const REASONS: Record<string, string> = {
     refresh_reuse: "possible stolen session",
 };
 
-const WARN: SecurityEvent["type"][] = ["login_failed", "account_locked", "refresh_reuse_detected", "account_disabled"];
+const WARN: SecurityEvent["type"][] = [
+    "login_failed",
+    "account_locked",
+    "refresh_reuse_detected",
+    "account_disabled",
+    "password_reset_requested",
+];
 
 function describe(e: SecurityEvent) {
     const reason = typeof e.metadata.reason === "string" ? REASONS[e.metadata.reason] : undefined;
@@ -181,5 +194,83 @@ export function ActivitySection() {
                 </div>
             ))}
         </Section>
+    );
+}
+
+export function PasswordSection() {
+    const queryClient = useQueryClient();
+    const [current, setCurrent] = useState("");
+    const [next, setNext] = useState("");
+    const [confirm, setConfirm] = useState("");
+    const [error, setError] = useState<string | null>(null);
+
+    const save = useMutation({
+        mutationFn: () => changePassword(current, next),
+        onSuccess: () => {
+            toast.success("Password changed. Your other devices are signed out.");
+            setCurrent("");
+            setNext("");
+            setConfirm("");
+            void queryClient.invalidateQueries({ queryKey: settingsKeys.sessions });
+            void queryClient.invalidateQueries({ queryKey: settingsKeys.activity });
+        },
+        onError: (err) => setError(err instanceof AuthError ? err.message : (err as Error).message),
+    });
+
+    function onSubmit(e: FormEvent) {
+        e.preventDefault();
+        setError(null);
+        if (next !== confirm) return setError("The new passwords don't match.");
+        if (next === current) return setError("The new password must be different.");
+        save.mutate();
+    }
+
+    return (
+        <form onSubmit={onSubmit}>
+            <Section
+                id="password"
+                title="Password"
+                description="Changing it signs you out on every other device. Forgot it? Use “Forgot password?” on the sign-in page."
+                owner="auth-service"
+                icon={KeyRound}
+                footer={
+                    <Button type="submit" size="sm" disabled={save.isPending || !current || !next || !confirm}>
+                        {save.isPending && <Loader2 className="size-4 animate-spin" />}
+                        Change password
+                    </Button>
+                }
+            >
+                <Row label="Current password" htmlFor="pw-current">
+                    <Input
+                        id="pw-current"
+                        type="password"
+                        autoComplete="current-password"
+                        value={current}
+                        onChange={(e) => setCurrent(e.target.value)}
+                    />
+                </Row>
+                <Row label="New password" hint="At least 8 characters." htmlFor="pw-new">
+                    <Input
+                        id="pw-new"
+                        type="password"
+                        autoComplete="new-password"
+                        minLength={8}
+                        value={next}
+                        onChange={(e) => setNext(e.target.value)}
+                    />
+                </Row>
+                <Row label="Repeat new password" htmlFor="pw-confirm">
+                    <Input
+                        id="pw-confirm"
+                        type="password"
+                        autoComplete="new-password"
+                        minLength={8}
+                        value={confirm}
+                        onChange={(e) => setConfirm(e.target.value)}
+                    />
+                </Row>
+                {error && <Notice tone="error">{error}</Notice>}
+            </Section>
+        </form>
     );
 }

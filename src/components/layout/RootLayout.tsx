@@ -3,12 +3,15 @@ import { TanStackRouterDevtools } from "@tanstack/router-devtools";
 import MainLayout from "./MainLayout";
 import AuthGate from "../auth/AuthGate";
 
-// /login stands alone; every other page gets the app shell behind AuthGate.
+// Sign-in pages stand alone (and work signed out); every other page gets the
+// app shell behind AuthGate.
+const STANDALONE = new Set(["/login", "/forgot-password", "/reset-password", "/verify-email"]);
+
 export default function RootLayout() {
-    const onLogin = useRouterState({ select: (s) => s.location.pathname === "/login" });
+    const standalone = useRouterState({ select: (s) => STANDALONE.has(s.location.pathname) });
     return (
         <>
-            {onLogin ? (
+            {standalone ? (
                 <Outlet />
             ) : (
                 <AuthGate>

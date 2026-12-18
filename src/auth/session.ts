@@ -21,6 +21,7 @@ export type AuthUser = {
     displayName: string;
     userType: string;
     role: "user" | "admin";
+    emailVerified: boolean;
 };
 
 export type AuthState =
@@ -201,6 +202,56 @@ export async function logoutEverywhere() {
         clear();
         channel?.postMessage({ type: "signedOut" } satisfies TabMessage);
     }
+}
+
+// ----------------------------------------------- password and email links
+
+// Same answer whether or not the email has an account.
+export async function requestPasswordReset(email: string) {
+    await call("/auth/password/forgot", { method: "POST", body: JSON.stringify({ email }) });
+}
+
+// Ends every session; the user signs in again with the new password.
+export async function resetPassword(token: string, newPassword: string) {
+    await call("/auth/password/reset", { method: "POST", body: JSON.stringify({ token, newPassword }) });
+    clear();
+    channel?.postMessage({ type: "signedOut" } satisfies TabMessage);
+}
+
+// Works signed in or not (the link may be opened in another browser).
+export async function verifyEmail(token: string) {
+    const { user } = await call<{ user: AuthUser }>("/auth/email/verify", {
+        method: "POST",
+        body: JSON.stringify({ token }),
+    });
+    if (state.status === "signedIn" && state.user.id === user.id) updateUser(user);
+}
+
+export async function resendVerification(): Promise<{ sent: boolean }> {
+    const res = await authFetch(`${AUTH_API_BASE}/auth/email/resend`, { method: "POST", credentials: "include" });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new AuthError(res.status, body?.message ?? `HTTP ${res.status}`);
+    return body as { sent: boolean };
+}
+
+// Other devices are signed out; this one stays.
+export async function changePassword(currentPassword: string, newPassword: string) {
+    const res = await authFetch(`${AUTH_API_BASE}/auth/password`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ currentPassword, newPassword }),
+    });
+    if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new AuthError(res.status, body?.message ?? `HTTP ${res.status}`);
+    }
+}
+
+function updateUser(user: AuthUser) {
+    if (!accessToken) return;
+    adopt(accessToken, expiresAt, user);
+    channel?.postMessage({ type: "session", accessToken, expiresAt, user } satisfies TabMessage);
 }
 
 // Runs when the signed-in user changes (sign-in, sign-out, switch), so

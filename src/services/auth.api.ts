@@ -29,7 +29,11 @@ export type SecurityEvent = {
         | "refresh_reuse_detected"
         | "password_changed"
         | "account_disabled"
-        | "account_enabled";
+        | "account_enabled"
+        | "password_reset_requested"
+        | "password_reset"
+        | "email_verified"
+        | "email_verify_failed";
     at: string;
     ip: string | null;
     userAgent: string | null;
