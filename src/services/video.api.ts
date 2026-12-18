@@ -1,5 +1,5 @@
 import { authFetch } from "@/auth/session";
-import { API_BASE, HttpError, UPLOAD_TOKEN_HEADER } from "@/services/upload.api";
+import { API_BASE, HttpError, UPLOAD_TOKEN_HEADER, type ProcessingState } from "@/services/upload.api";
 
 // Video feed, search, view counts and watch data (upload-service /videos). The feed lists public
 // videos; a single video also opens when unlisted, or private for its owner:
@@ -66,6 +66,27 @@ export function listVideos(cursor?: string | null, q?: string, signal?: AbortSig
     if (cursor) qs.set("cursor", cursor);
     if (q) qs.set("q", q);
     return getJson<VideoPage>(`/videos?${qs}`, signal);
+}
+
+// "My videos": a video of the signed-in user, in any state.
+export type MyVideo = Video & {
+    // STAGED / VALIDATING for a few seconds after the upload finishes, while
+    // the server checks the file; VALIDATION_FAILED if it was rejected.
+    state: "STAGED" | "VALIDATING" | "COMPLETED" | "VALIDATION_FAILED";
+    processingState: ProcessingState;
+    processingProgress: number | null; // 0–100 while TRANSCODING
+};
+
+export interface MyVideoPage {
+    items: MyVideo[];
+    nextCursor: string | null;
+}
+
+// The signed-in user's own videos, any visibility or processing state (sign-in required).
+export async function listMyVideos(cursor?: string | null, signal?: AbortSignal) {
+    const qs = new URLSearchParams({ limit: String(VIDEO_PAGE_SIZE) });
+    if (cursor) qs.set("cursor", cursor);
+    return (await (await ownerFetch(`/me/videos?${qs}`, { signal })).json()) as MyVideoPage;
 }
 
 // For the owner the response says canEdit, and a private video opens too.

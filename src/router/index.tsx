@@ -5,6 +5,7 @@ import { uploadRoute } from "./upload.route";
 import { monitoringRoute } from "./monitoring.route";
 import { videosRoute } from "./videos.route";
 import { watchRoute } from "./watch.route";
+import { myVideosRoute } from "./my-videos.route";
 import { settingsRoute } from "./settings.route";
 import { loginRoute } from "./login.route";
 import { forgotPasswordRoute } from "./forgot-password.route";
@@ -18,6 +19,7 @@ const routeTree = rootRoute.addChildren([
     monitoringRoute,
     videosRoute,
     watchRoute,
+    myVideosRoute,
     settingsRoute,
     loginRoute,
     forgotPasswordRoute,
