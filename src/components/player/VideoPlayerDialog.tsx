@@ -1,14 +1,16 @@
-import { useRef } from "react";
-import { AlertCircle, Loader2 } from "lucide-react";
+import { useRef, useState } from "react";
+import { AlertCircle } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { hlsMasterUrl } from "@/services/upload.api";
 import { useHls } from "@/hooks/useHls";
-import { QualityPicker } from "./QualityPicker";
+import { PlayerControls } from "./PlayerControls";
 
 export type PlayableVideo = { uploadId: string; uploadToken: string; fileName: string; posterUrl?: string | null };
 
 function HlsPlayer({ video }: { video: PlayableVideo }) {
     const videoRef = useRef<HTMLVideoElement>(null);
+    // State, not a ref: the controls portal their menu into it while rendering.
+    const [container, setContainer] = useState<HTMLDivElement | null>(null);
     const { qualities, selected, chooseQuality, playingLabel, error, loading } = useHls(
         videoRef,
         hlsMasterUrl(video.uploadId),
@@ -16,22 +18,30 @@ function HlsPlayer({ video }: { video: PlayableVideo }) {
     );
 
     return (
-        <div className="flex flex-col gap-3">
-            <div className="relative aspect-video overflow-hidden rounded-lg bg-black">
-                <video ref={videoRef} controls playsInline poster={video.posterUrl ?? undefined} className="size-full" />
-                {loading && !error && (
-                    <div className="absolute inset-0 flex items-center justify-center text-white/80">
-                        <Loader2 className="size-8 animate-spin" />
-                    </div>
-                )}
-                {error && (
-                    <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 p-6 text-center text-sm text-white">
-                        <AlertCircle className="size-6 text-red-400" />
-                        {error}
-                    </div>
-                )}
-            </div>
-            <QualityPicker qualities={qualities} selected={selected} onChoose={chooseQuality} playingLabel={playingLabel} />
+        <div
+            ref={setContainer}
+            className="relative aspect-video overflow-hidden rounded-lg bg-black [&:fullscreen]:rounded-none"
+        >
+            <video ref={videoRef} playsInline poster={video.posterUrl ?? undefined} className="size-full" />
+            {error ? (
+                <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 p-6 text-center text-sm text-white">
+                    <AlertCircle className="size-6 text-red-400" />
+                    {error}
+                </div>
+            ) : (
+                <PlayerControls
+                    videoRef={videoRef}
+                    container={container}
+                    qualities={qualities}
+                    selectedQuality={selected}
+                    onChooseQuality={chooseQuality}
+                    playingLabel={playingLabel}
+                    // Not every video has them (older ones); a 404 just means no previews.
+                    thumbnailsPath={`/videos/${video.uploadId}/thumbnails.vtt`}
+                    token={video.uploadToken}
+                    loading={loading}
+                />
+            )}
         </div>
     );
 }

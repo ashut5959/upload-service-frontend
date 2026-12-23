@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { authFetch } from "@/auth/session";
 import { API_BASE, UPLOAD_TOKEN_HEADER } from "@/services/upload.api";
 
 // Seek-bar thumbnails: a WebVTT file whose cues point at tiles in sprite
@@ -70,7 +71,11 @@ export function useThumbnails(path: string | null, token: string | undefined, en
         retry: 1,
         queryFn: async ({ signal }) => {
             const url = `${API_BASE}${path}`;
-            const res = await fetch(url, { signal, headers: token ? { [UPLOAD_TOKEN_HEADER]: token } : undefined });
+            // The upload token if we have it; otherwise authFetch adds the access
+            // token when signed in (a private video watched by its uploader).
+            const res = token
+                ? await fetch(url, { signal, headers: { [UPLOAD_TOKEN_HEADER]: token } })
+                : await authFetch(url, { signal });
             if (!res.ok) throw new Error(`HTTP ${res.status}`);
             const cues = parseThumbnailVtt(await res.text(), url);
             // Warm the browser cache so the first tiles don't flash in.

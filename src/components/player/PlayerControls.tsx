@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type RefObject } from "react";
-import { Maximize, Minimize, Pause, Play, Settings, Volume1, Volume2, VolumeX } from "lucide-react";
+import { Loader2, Maximize, Minimize, Pause, Play, Settings, Volume1, Volume2, VolumeX } from "lucide-react";
 import {
     DropdownMenu,
     DropdownMenuContent,
@@ -18,6 +18,8 @@ const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
 const SEEK_STEP = 5;
 const JUMP_STEP = 10;
 const HIDE_AFTER_MS = 2500;
+// Short stalls don't flash a spinner.
+const SPINNER_DELAY_MS = 250;
 
 // Mirrors the <video> element's state into React.
 function useMediaState(videoRef: RefObject<HTMLVideoElement | null>) {
@@ -29,6 +31,8 @@ function useMediaState(videoRef: RefObject<HTMLVideoElement | null>) {
         volume: 1,
         muted: false,
         rate: 1,
+        // Playing but without enough data to continue (buffering, or seeking to an unloaded spot).
+        waiting: false,
     });
 
     useEffect(() => {
@@ -48,9 +52,26 @@ function useMediaState(videoRef: RefObject<HTMLVideoElement | null>) {
                 volume: el.volume,
                 muted: el.muted,
                 rate: el.playbackRate,
+                waiting: !el.paused && !el.ended && (el.seeking || el.readyState < el.HAVE_FUTURE_DATA),
             });
         };
-        const events = ["play", "pause", "timeupdate", "durationchange", "progress", "volumechange", "ratechange", "seeking", "loadedmetadata", "emptied"];
+        const events = [
+            "play",
+            "pause",
+            "timeupdate",
+            "durationchange",
+            "progress",
+            "volumechange",
+            "ratechange",
+            "seeking",
+            "seeked",
+            "waiting",
+            "playing",
+            "canplay",
+            "loadedmetadata",
+            "emptied",
+            "ended",
+        ];
         events.forEach((e) => el.addEventListener(e, read));
         read();
         return () => events.forEach((e) => el.removeEventListener(e, read));
@@ -73,12 +94,28 @@ function useFullscreen(container: HTMLElement | null) {
     return { isFull, toggle };
 }
 
-// Typing in a form field, or a dialog/menu is open: keys aren't for the player.
-function keyIsForSomethingElse(target: EventTarget | null) {
+// Typing in a form field, or another dialog/menu is open: keys aren't for the
+// player. A dialog the player itself sits in (the upload page's) doesn't count.
+function keyIsForSomethingElse(target: EventTarget | null, container: HTMLElement | null) {
     const el = target as HTMLElement | null;
     if (!el) return false;
     if (el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName)) return true;
-    return !!el.closest("[role=dialog], [role=menu]");
+    const overlay = el.closest("[role=dialog], [role=menu]");
+    return !!overlay && !(overlay.getAttribute("role") === "dialog" && container && overlay.contains(container));
+}
+
+// true once value has stayed true for delayMs; false at once.
+function useDelayedTrue(value: boolean, delayMs: number) {
+    const [shown, setShown] = useState(false);
+    useEffect(() => {
+        if (!value) return;
+        const t = window.setTimeout(() => setShown(true), delayMs);
+        return () => {
+            window.clearTimeout(t);
+            setShown(false);
+        };
+    }, [value, delayMs]);
+    return value && shown;
 }
 
 function SeekBar({
@@ -226,10 +263,11 @@ export function PlayerControls({
     playingLabel,
     thumbnailsPath,
     token,
+    loading = false,
 }: {
     videoRef: RefObject<HTMLVideoElement | null>;
     // The player box: full screen target, menu portal, and where pointer
-    // activity shows the controls.
+    // activity shows the controls. Must be positioned (relative).
     container: HTMLDivElement | null;
     qualities: Quality[];
     selectedQuality: number;
@@ -237,12 +275,18 @@ export function PlayerControls({
     playingLabel: string | null;
     thumbnailsPath: string | null;
     token?: string;
+    // The stream is still loading (useHls): show the spinner.
+    loading?: boolean;
 }) {
     const media = useMediaState(videoRef);
     const { isFull, toggle: toggleFullscreen } = useFullscreen(container);
     const [active, setActive] = useState(true);
     const [menuOpen, setMenuOpen] = useState(false);
     const [scrubbing, setScrubbing] = useState(false);
+    // Last input was a finger: taps show/hide the controls instead of pausing,
+    // and a big play button appears in the middle (YouTube mobile).
+    const [touch, setTouch] = useState(false);
+    const pointerType = useRef("mouse");
     const hideTimer = useRef<number | undefined>(undefined);
 
     const togglePlay = useCallback(() => {
@@ -266,28 +310,47 @@ export function PlayerControls({
         hideTimer.current = window.setTimeout(() => setActive(false), HIDE_AFTER_MS);
     }, []);
 
+    // Mouse/pen activity over the player shows the controls. Touch is handled by
+    // the tap layer: a finger also fires pointerdown/leave on every tap, which
+    // would show and hide them regardless of what the tap meant.
     useEffect(() => {
         const box = container;
         if (!box) return;
-        const leave = () => {
+        const pointerActivity = (e: globalThis.PointerEvent) => {
+            pointerType.current = e.pointerType;
+            if (e.pointerType === "touch") return;
+            setTouch(false);
+            poke();
+        };
+        const leave = (e: globalThis.PointerEvent) => {
+            if (e.pointerType === "touch") return;
             window.clearTimeout(hideTimer.current);
             setActive(false);
         };
-        box.addEventListener("pointermove", poke);
-        box.addEventListener("pointerdown", poke);
+        box.addEventListener("pointermove", pointerActivity);
+        box.addEventListener("pointerdown", pointerActivity);
         box.addEventListener("pointerleave", leave);
         return () => {
-            box.removeEventListener("pointermove", poke);
-            box.removeEventListener("pointerdown", poke);
+            box.removeEventListener("pointermove", pointerActivity);
+            box.removeEventListener("pointerdown", pointerActivity);
             box.removeEventListener("pointerleave", leave);
             window.clearTimeout(hideTimer.current);
         };
     }, [container, poke]);
 
+    // Playback starting (or resuming) also starts the hide timer, so the
+    // controls go away on their own without any pointer activity first.
+    useEffect(() => {
+        const el = videoRef.current;
+        if (!el) return;
+        el.addEventListener("play", poke);
+        return () => el.removeEventListener("play", poke);
+    }, [videoRef, poke]);
+
     // Keyboard shortcuts (YouTube's): k/space, j/l, ←/→, ↑/↓, m, f, 0–9, < >.
     useEffect(() => {
         const onKey = (e: globalThis.KeyboardEvent) => {
-            if (e.ctrlKey || e.metaKey || e.altKey || keyIsForSomethingElse(e.target)) return;
+            if (e.ctrlKey || e.metaKey || e.altKey || keyIsForSomethingElse(e.target, container)) return;
             const el = videoRef.current;
             if (!el) return;
             const seek = (to: number) => {
@@ -352,9 +415,26 @@ export function PlayerControls({
         };
         document.addEventListener("keydown", onKey);
         return () => document.removeEventListener("keydown", onKey);
-    }, [videoRef, togglePlay, toggleMute, toggleFullscreen, poke]);
+    }, [videoRef, container, togglePlay, toggleMute, toggleFullscreen, poke]);
 
     const visible = active || media.paused || menuOpen || scrubbing;
+    const spinner = useDelayedTrue(loading || media.waiting, SPINNER_DELAY_MS);
+
+    // A click or tap on the picture. Mouse: play/pause (YouTube). Touch: show
+    // the controls if hidden, hide them if shown; play/pause is the big button.
+    const onSurfaceClick = () => {
+        if (pointerType.current !== "touch") {
+            togglePlay();
+            return;
+        }
+        setTouch(true);
+        if (visible && !media.paused) {
+            window.clearTimeout(hideTimer.current);
+            setActive(false);
+        } else {
+            poke();
+        }
+    };
     const effectiveVolume = media.muted ? 0 : media.volume;
     const VolumeIcon = effectiveVolume === 0 ? VolumeX : effectiveVolume < 0.5 ? Volume1 : Volume2;
     const qualityLabel =
@@ -363,119 +443,149 @@ export function PlayerControls({
             : (qualities.find((q) => q.index === selectedQuality)?.label ?? "Auto");
 
     return (
-        <div
-            className={cn(
-                "absolute inset-x-0 bottom-0 z-10 flex flex-col gap-1 bg-gradient-to-t from-black/80 via-black/40 to-transparent px-3 pb-2 pt-10 transition-opacity duration-200",
-                visible ? "opacity-100" : "pointer-events-none opacity-0"
-            )}
-            // Clicks here must not reach the video's click-to-pause.
-            onClick={(e) => e.stopPropagation()}
-            onDoubleClick={(e) => e.stopPropagation()}
-        >
-            <SeekBar
-                videoRef={videoRef}
-                time={media.time}
-                duration={media.duration}
-                buffered={media.buffered}
-                thumbnailsPath={thumbnailsPath}
-                token={token}
-                onScrubbing={setScrubbing}
+        <>
+            {/* The picture's click/tap target, under the bar. The cursor hides with the controls. */}
+            <div
+                aria-hidden="true"
+                className={cn("absolute inset-0 z-[1]", visible ? "cursor-pointer" : "cursor-none")}
+                onClick={onSurfaceClick}
+                onDoubleClick={() => pointerType.current !== "touch" && toggleFullscreen()}
             />
-            <div className="flex items-center gap-1 text-white">
-                <button type="button" className={iconButton} onClick={togglePlay} aria-label={media.paused ? "Play (k)" : "Pause (k)"}>
-                    {media.paused ? <Play className="size-5 fill-white" /> : <Pause className="size-5 fill-white" />}
-                </button>
-
-                <div className="group/vol flex items-center">
-                    <button type="button" className={iconButton} onClick={toggleMute} aria-label={media.muted ? "Unmute (m)" : "Mute (m)"}>
-                        <VolumeIcon className="size-5" />
-                    </button>
-                    <input
-                        type="range"
-                        min={0}
-                        max={1}
-                        step={0.05}
-                        value={effectiveVolume}
-                        aria-label="Volume"
-                        onChange={(e) => {
-                            const el = videoRef.current;
-                            if (!el) return;
-                            el.volume = Number(e.target.value);
-                            el.muted = el.volume === 0;
-                        }}
-                        className="h-1 w-0 cursor-pointer accent-white opacity-0 transition-all duration-200 group-hover/vol:w-20 group-hover/vol:opacity-100 focus-visible:w-20 focus-visible:opacity-100"
-                    />
+            {spinner && (
+                <div className="pointer-events-none absolute inset-0 z-[2] flex items-center justify-center" role="status" aria-label="Loading">
+                    <Loader2 className="size-12 animate-spin text-white/90 drop-shadow" />
                 </div>
-
-                <span className="ml-2 text-sm tabular-nums">
-                    {formatClock(media.time)} / {formatClock(media.duration)}
-                </span>
-
-                <div className="ml-auto flex items-center gap-1">
-                    <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen} modal={false}>
-                        <DropdownMenuTrigger asChild>
-                            <button type="button" className={iconButton} aria-label="Settings">
-                                <Settings className={cn("size-5 transition-transform", menuOpen && "rotate-45")} />
-                            </button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent
-                            side="top"
-                            align="end"
-                            container={container}
-                            className="w-56"
-                        >
-                            <DropdownMenuLabel className="flex justify-between">
-                                Playback speed
-                                <span className="font-normal text-muted-foreground">{media.rate === 1 ? "Normal" : `${media.rate}×`}</span>
-                            </DropdownMenuLabel>
-                            <div className="grid grid-cols-4 gap-1 px-1 pb-1">
-                                {SPEEDS.map((r) => (
-                                    <button
-                                        key={r}
-                                        type="button"
-                                        onClick={() => {
-                                            if (videoRef.current) videoRef.current.playbackRate = r;
-                                        }}
-                                        className={cn(
-                                            "rounded-md py-1 text-xs tabular-nums hover:bg-muted",
-                                            media.rate === r && "bg-primary text-primary-foreground hover:bg-primary"
-                                        )}
-                                    >
-                                        {r === 1 ? "1×" : `${r}×`}
-                                    </button>
-                                ))}
-                            </div>
-                            {qualities.length > 0 && (
-                                <>
-                                    <DropdownMenuSeparator />
-                                    <DropdownMenuLabel className="flex justify-between">
-                                        Quality
-                                        <span className="font-normal text-muted-foreground">{qualityLabel}</span>
-                                    </DropdownMenuLabel>
-                                    <DropdownMenuRadioGroup
-                                        value={String(selectedQuality)}
-                                        onValueChange={(v) => onChooseQuality(Number(v))}
-                                    >
-                                        {[{ index: AUTO_QUALITY, label: "Auto" }, ...qualities].map((q) => (
-                                            <DropdownMenuRadioItem key={q.index} value={String(q.index)}>
-                                                {q.label}
-                                                {q.index === AUTO_QUALITY && playingLabel && (
-                                                    <span className="ml-auto text-xs text-muted-foreground">{playingLabel}</span>
-                                                )}
-                                            </DropdownMenuRadioItem>
-                                        ))}
-                                    </DropdownMenuRadioGroup>
-                                </>
-                            )}
-                        </DropdownMenuContent>
-                    </DropdownMenu>
-
-                    <button type="button" className={iconButton} onClick={toggleFullscreen} aria-label={isFull ? "Exit full screen (f)" : "Full screen (f)"}>
-                        {isFull ? <Minimize className="size-5" /> : <Maximize className="size-5" />}
+            )}
+            {/* Above the bar (z-10): on a small player the bar's gradient padding reaches the middle. */}
+            {touch && visible && !spinner && (
+                <button
+                    type="button"
+                    onClick={(e) => {
+                        e.stopPropagation();
+                        togglePlay();
+                        poke();
+                    }}
+                    aria-label={media.paused ? "Play" : "Pause"}
+                    className="absolute top-1/2 left-1/2 z-[11] flex size-16 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-black/55 text-white"
+                >
+                    {media.paused ? <Play className="size-8 translate-x-0.5 fill-white" /> : <Pause className="size-8 fill-white" />}
+                </button>
+            )}
+            <div
+                className={cn(
+                    "absolute inset-x-0 bottom-0 z-10 flex flex-col gap-1 bg-gradient-to-t from-black/80 via-black/40 to-transparent px-3 pb-2 pt-10 transition-opacity duration-200",
+                    visible ? "opacity-100" : "pointer-events-none opacity-0"
+                )}
+                // Clicks here must not reach the picture's click-to-pause.
+                onClick={(e) => e.stopPropagation()}
+                onDoubleClick={(e) => e.stopPropagation()}
+                // Touching the bar keeps it up (the container ignores touches).
+                onPointerDown={(e) => e.pointerType === "touch" && poke()}
+            >
+                <SeekBar
+                    videoRef={videoRef}
+                    time={media.time}
+                    duration={media.duration}
+                    buffered={media.buffered}
+                    thumbnailsPath={thumbnailsPath}
+                    token={token}
+                    onScrubbing={setScrubbing}
+                />
+                <div className="flex items-center gap-1 text-white">
+                    <button type="button" className={iconButton} onClick={togglePlay} aria-label={media.paused ? "Play (k)" : "Pause (k)"}>
+                        {media.paused ? <Play className="size-5 fill-white" /> : <Pause className="size-5 fill-white" />}
                     </button>
+
+                    <div className="group/vol flex items-center">
+                        <button type="button" className={iconButton} onClick={toggleMute} aria-label={media.muted ? "Unmute (m)" : "Mute (m)"}>
+                            <VolumeIcon className="size-5" />
+                        </button>
+                        <input
+                            type="range"
+                            min={0}
+                            max={1}
+                            step={0.05}
+                            value={effectiveVolume}
+                            aria-label="Volume"
+                            onChange={(e) => {
+                                const el = videoRef.current;
+                                if (!el) return;
+                                el.volume = Number(e.target.value);
+                                el.muted = el.volume === 0;
+                            }}
+                            className="h-1 w-0 cursor-pointer accent-white opacity-0 transition-all duration-200 group-hover/vol:w-20 group-hover/vol:opacity-100 focus-visible:w-20 focus-visible:opacity-100"
+                        />
+                    </div>
+
+                    <span className="ml-2 text-sm tabular-nums">
+                        {formatClock(media.time)} / {formatClock(media.duration)}
+                    </span>
+
+                    <div className="ml-auto flex items-center gap-1">
+                        <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen} modal={false}>
+                            <DropdownMenuTrigger asChild>
+                                <button type="button" className={iconButton} aria-label="Settings">
+                                    <Settings className={cn("size-5 transition-transform", menuOpen && "rotate-45")} />
+                                </button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent
+                                side="top"
+                                align="end"
+                                container={container}
+                                className="w-56"
+                            >
+                                <DropdownMenuLabel className="flex justify-between">
+                                    Playback speed
+                                    <span className="font-normal text-muted-foreground">{media.rate === 1 ? "Normal" : `${media.rate}×`}</span>
+                                </DropdownMenuLabel>
+                                <div className="grid grid-cols-4 gap-1 px-1 pb-1">
+                                    {SPEEDS.map((r) => (
+                                        <button
+                                            key={r}
+                                            type="button"
+                                            onClick={() => {
+                                                if (videoRef.current) videoRef.current.playbackRate = r;
+                                            }}
+                                            className={cn(
+                                                "rounded-md py-1 text-xs tabular-nums hover:bg-muted",
+                                                media.rate === r && "bg-primary text-primary-foreground hover:bg-primary"
+                                            )}
+                                        >
+                                            {r === 1 ? "1×" : `${r}×`}
+                                        </button>
+                                    ))}
+                                </div>
+                                {qualities.length > 0 && (
+                                    <>
+                                        <DropdownMenuSeparator />
+                                        <DropdownMenuLabel className="flex justify-between">
+                                            Quality
+                                            <span className="font-normal text-muted-foreground">{qualityLabel}</span>
+                                        </DropdownMenuLabel>
+                                        <DropdownMenuRadioGroup
+                                            value={String(selectedQuality)}
+                                            onValueChange={(v) => onChooseQuality(Number(v))}
+                                        >
+                                            {[{ index: AUTO_QUALITY, label: "Auto" }, ...qualities].map((q) => (
+                                                <DropdownMenuRadioItem key={q.index} value={String(q.index)}>
+                                                    {q.label}
+                                                    {q.index === AUTO_QUALITY && playingLabel && (
+                                                        <span className="ml-auto text-xs text-muted-foreground">{playingLabel}</span>
+                                                    )}
+                                                </DropdownMenuRadioItem>
+                                            ))}
+                                        </DropdownMenuRadioGroup>
+                                    </>
+                                )}
+                            </DropdownMenuContent>
+                        </DropdownMenu>
+
+                        <button type="button" className={iconButton} onClick={toggleFullscreen} aria-label={isFull ? "Exit full screen (f)" : "Full screen (f)"}>
+                            {isFull ? <Minimize className="size-5" /> : <Maximize className="size-5" />}
+                        </button>
+                    </div>
                 </div>
             </div>
-        </div>
+        </>
     );
 }
-

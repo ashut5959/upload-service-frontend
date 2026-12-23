@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { AlertCircle, ArrowLeft, Loader2, Pencil, RotateCcw, VolumeX } from "lucide-react";
+import { AlertCircle, ArrowLeft, Pencil, RotateCcw, VolumeX } from "lucide-react";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -99,17 +99,8 @@ function Player({ video, token }: { video: Video; token?: string }) {
                     ref={ref}
                     playsInline
                     poster={video.posterUrl ?? undefined}
-                    className="size-full cursor-pointer"
-                    // Click toggles play like YouTube; double-click toggles full screen.
-                    onClick={(e) => {
-                        const el = e.currentTarget;
-                        if (el.paused || el.ended) void el.play().catch(() => {});
-                        else el.pause();
-                    }}
-                    onDoubleClick={() => {
-                        if (document.fullscreenElement) void document.exitFullscreen();
-                        else void container?.requestFullscreen?.();
-                    }}
+                    // Click/tap, double-click and the loading spinner are handled by PlayerControls.
+                    className="size-full"
                     onVolumeChange={(e) => !e.currentTarget.muted && setAutoMuted(false)}
                     onTimeUpdate={(e) => {
                         track(e.currentTarget);
@@ -133,18 +124,14 @@ function Player({ video, token }: { video: Video; token?: string }) {
                         save();
                     }}
                 />
-                {loading && !error && (
-                    <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-white/80">
-                        <Loader2 className="size-10 animate-spin" />
-                    </div>
-                )}
                 {error && (
                     <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 p-6 text-center text-sm text-white">
                         <AlertCircle className="size-6 text-red-400" />
                         {error}
                     </div>
                 )}
-                <div className="absolute left-3 top-3 flex flex-wrap gap-2">
+                {/* Above PlayerControls' tap layer so these stay clickable. */}
+                <div className="absolute left-3 top-3 z-20 flex flex-wrap gap-2">
                     {/* The browser blocked sound (page opened directly, no click yet). */}
                     {autoMuted && !error && (
                         <button
@@ -178,6 +165,7 @@ function Player({ video, token }: { video: Video; token?: string }) {
                         playingLabel={playingLabel}
                         thumbnailsPath={video.thumbnailsVtt}
                         token={token}
+                        loading={loading}
                     />
                 )}
             </div>
