@@ -2,7 +2,8 @@ import { useEffect, useRef } from "react";
 import { keepPreviousData, queryOptions, useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { getOwnedToken } from "@/lib/ownedUploads";
 import { HttpError } from "@/services/upload.api";
-import { getVideo, listVideos, recordView, type VideoSort } from "@/services/video.api";
+import { getVideo, listVideos, type VideoSort } from "@/services/video.api";
+import { engagementApi } from "@/services/engagement.api";
 
 // One video, plus the owner's token when this browser uploaded it (that token
 // opens private videos and editing). Shared by the watch page and Continue watching.
@@ -76,7 +77,7 @@ function viewedThisSession(): Set<string> {
 // Counts one view per video per browser session, once the viewer has really
 // watched VIEW_AFTER_SEC seconds (or the whole video, if it is shorter).
 // Feed it every timeupdate; the new total goes into the cached video.
-export function useViewCounter(videoId: string, token?: string) {
+export function useViewCounter(videoId: string) {
     const queryClient = useQueryClient();
     const state = useRef({ played: 0, last: -1, sent: false });
 
@@ -100,7 +101,8 @@ export function useViewCounter(videoId: string, token?: string) {
         const viewed = viewedThisSession();
         viewed.add(videoId);
         sessionStorage.setItem(VIEWED_KEY, JSON.stringify([...viewed]));
-        recordView(videoId, token)
+        engagementApi
+            .recordView(videoId)
             .then(({ viewCount }) => {
                 queryClient.setQueryData(videoQuery(videoId).queryKey, (old) =>
                     old ? { ...old, video: { ...old.video, viewCount } } : old

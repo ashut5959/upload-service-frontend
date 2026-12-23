@@ -38,7 +38,7 @@ function Player({ video, token }: { video: Video; token?: string }) {
     // Last position seen while playing. Saved from here on unmount: by then the
     // player is torn down and the element's currentTime is already reset.
     const position = useRef({ time: 0, duration: 0 });
-    const countView = useViewCounter(video.videoId, token);
+    const countView = useViewCounter(video.videoId);
 
     const { qualities, selected, chooseQuality, playingLabel, error, loading, autoMuted, setAutoMuted } = useHls(
         ref,
